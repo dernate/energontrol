@@ -55,6 +55,9 @@ const (
 	fateNotNeeded
 	// fateRefused: the library refused to command the plant and wrote nothing.
 	fateRefused
+	// fateNotReserved: the plant's session was not free, so the library never
+	// tried to reserve it and wrote nothing. Another client may be using it.
+	fateNotReserved
 	// fateConfirmed: the value was written and the session confirmed it.
 	fateConfirmed
 )
@@ -78,9 +81,28 @@ func (c command) fate(plant uint8) (fate, error) {
 		return fateNotNeeded, describeResult(r)
 	case r.Outcome == energontrol.OutcomeNotPermitted:
 		return fateRefused, describeResult(r)
+	case notReserved(c, plant):
+		return fateNotReserved, fmt.Errorf(
+			"not sent: the plant's session was not free: %w", describeResult(r))
 	default:
 		return fateUnconfirmed, describeResult(r)
 	}
+}
+
+// notReserved reports whether a command provably failed before the library tried
+// to reserve the plant's session, because the session was not free. The wait for
+// a free session is the step before the reservation and the only one that wants
+// that state, so nothing at all was written and the command may be tried again.
+func notReserved(c command, plant uint8) bool {
+	if c.err != nil {
+		return false
+	}
+	r, ok := resultFor(c.results, plant)
+	if !ok || r.Outcome != energontrol.OutcomeFailed || uncertain(r.Err) {
+		return false
+	}
+	state, ok := errors.AsType[*energontrol.SessionStateError](r.Err)
+	return ok && state.Want == energontrol.SessionFree
 }
 
 // poll repeats a read-only check until it succeeds, the bound has passed or ctx
@@ -224,6 +246,10 @@ func judgeStop(plant uint8, stop fate, stopErr error, start fate, startErr error
 	case start == fateNotSent:
 		return "", report("LEFT STOPPED",
 			"it reports %s, which is not the stop this test commanded, so no start was sent", now.Ctrl)
+	case start == fateNotReserved:
+		return "", report("LEFT STOPPED",
+			"it reports %s; the start was %w. Another client may be using the session, or the server keeps it"+
+				" closed for a while after a stop", now.Ctrl, startErr)
 	default:
 		return "", report("LEFT STOPPED", "it reports %s; the start wrote nothing: %w", now.Ctrl, startErr)
 	}

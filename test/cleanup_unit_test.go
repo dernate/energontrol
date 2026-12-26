@@ -109,8 +109,8 @@ const (
 var startFailures = map[string]error{
 	"session id mismatch": energontrol.ErrSessionIDMismatch,
 	"occupied":            energontrol.ErrSessionOccupied,
-	"occupied before the reservation": &energontrol.SessionStateError{PlantNo: 4,
-		Want: energontrol.SessionFree, Got: energontrol.SessionOccupied},
+	"occupied after the reservation": &energontrol.SessionStateError{PlantNo: 4,
+		Want: energontrol.SessionReserved, Got: energontrol.SessionOccupied},
 	"blocked":             energontrol.ErrSessionBlocked,
 	"held by Enercon":     energontrol.ErrPlantUnderEnerconControl,
 	"communication error": energontrol.ErrPlantCommunication,
@@ -154,7 +154,19 @@ func TestCleanUpStopNeverRepeatsAStart(t *testing.T) {
 	t.Run("confirmed but not visible", func(t *testing.T) {
 		check(t, sent(resCommanded), "PLANT 4 REPORTS STOPPED BUT MAY STILL START: a start was confirmed")
 	})
-	// These two wrote nothing, so no start is pending.
+	// These wrote nothing, so no start is pending. That is no reason to send one.
+	t.Run("session not free", func(t *testing.T) {
+		check(t, sent(notFree(energontrol.SessionWaitEnd)),
+			"PLANT 4 LEFT STOPPED: it reports Stop90; the start was not sent: the plant's session was not free")
+	})
+	t.Run("session not free, whole call", func(t *testing.T) {
+		check(t, command{attempted: true, err: notFree(energontrol.SessionWaitEnd).Err},
+			"PLANT 4 REPORTS STOPPED BUT MAY STILL START")
+	})
+	t.Run("session not free, but uncertain", func(t *testing.T) {
+		check(t, sent(failedWith(notFree(energontrol.SessionWaitEnd).Err, energontrol.ErrOutcomeUncertain)),
+			"PLANT 4 REPORTS STOPPED BUT MAY STILL START")
+	})
 	t.Run("already running then", func(t *testing.T) {
 		check(t, sent(resAlready), "PLANT 4 LEFT STOPPED")
 	})
@@ -245,6 +257,11 @@ func TestCleanUpStop(t *testing.T) {
 			calls: []string{"read StopEnercon"}, problem: []string{"PLANT 4 LEFT STOPPED", "higher rights"}},
 		{name: "stopped by somebody else first", stop: sent(resAlready), ctrl: reads(stop90),
 			calls: []string{"read Stop90"}, problem: []string{"PLANT 4 LEFT STOPPED", "did not stop it"}},
+		{name: "stop not sent, session not free, running", stop: sent(notFree(energontrol.SessionOccupied)),
+			ctrl: reads(running), calls: []string{"read Start"}, note: "running as found"},
+		{name: "stop not sent, session not free, stopped", stop: sent(notFree(energontrol.SessionOccupied)),
+			ctrl: reads(stop90), calls: []string{"read Stop90"},
+			problem: []string{"PLANT 4 LEFT STOPPED", "did not stop it", "session was not free"}},
 		{name: "stop failed, running", stop: sent(resFailed), ctrl: reads(running),
 			calls: []string{"read Start"}, problem: []string{"PLANT 4 REPORTS RUNNING BUT MAY STILL STOP", "occupied"}},
 		{name: "stop failed, stopped", stop: sent(resFailed), ctrl: reads(stop90),

@@ -142,22 +142,6 @@ func checkHeatingBaseline(plants []uint8, states energontrol.RbhStates) (map[uin
 	return found, nil
 }
 
-// notReserved reports whether a command provably failed before the library tried
-// to reserve the plant's session, because the session was not free. The wait for
-// a free session is the step before the reservation and the only one that wants
-// that state, so nothing at all was written and the command may be tried again.
-func notReserved(c command, plant uint8) bool {
-	if c.err != nil {
-		return false
-	}
-	r, ok := resultFor(c.results, plant)
-	if !ok || r.Outcome != energontrol.OutcomeFailed || uncertain(r.Err) {
-		return false
-	}
-	state, ok := errors.AsType[*energontrol.SessionStateError](r.Err)
-	return ok && state.Want == energontrol.SessionFree
-}
-
 // cleanUpHeating restores the heating of one plant if the test switched it on.
 // It returns what to tell the operator: a note if the heating is as it was
 // found, an error if that is not established.
@@ -184,7 +168,7 @@ func cleanUpHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 
 	onFate, onErr := on.fate(plant)
 	switch onFate {
-	case fateNotSent, fateNotNeeded, fateRefused:
+	case fateNotSent, fateNotNeeded, fateRefused, fateNotReserved:
 		return "this test did not change the heating", nil
 	case fateUnconfirmed:
 		return "", fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON:"+
@@ -215,7 +199,7 @@ func cleanUpHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 		switch {
 		case f == fateNotNeeded:
 			return notRestored("nothing was written, because the plant reports that setting although it was changed")
-		case !notReserved(c, plant):
+		case f != fateNotReserved:
 			return notRestored("the restore failed and must not be repeated")
 		case ops.now().Sub(begin) >= restoreTime:
 			return notRestored("the session did not become free in time")
