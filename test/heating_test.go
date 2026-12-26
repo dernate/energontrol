@@ -147,10 +147,10 @@ func checkHeatingBaseline(plants []uint8, states energontrol.RbhStates) (map[uin
 // most recent read of the heating returned, or nil if that read failed.
 //
 // The heating has to show this test's own setting. Whatever else it shows was
-// set by somebody or something else, and writing the setting found before the test would
-// undo that: it could hand a heating back to the automatic system right after an
-// operator has suppressed it. A fault or an additional source of heat does not
-// matter, the setting is still this test's.
+// set by somebody or something else, and writing the setting found before the
+// test would undo that: it could hand a heating back to the automatic system
+// right after an operator has suppressed it. A fault or an additional source of
+// heat does not matter, the setting is still this test's.
 //
 // An earlier read does not help if the most recent one failed. The library reads
 // the plant itself before it writes. If that read fails too, nothing is written
