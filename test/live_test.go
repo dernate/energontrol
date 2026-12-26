@@ -5,39 +5,52 @@
 // plain `go test ./...` — a CI job, or the "run all tests" button of an IDE, was
 // enough to start, stop and reset turbines with hard-coded plant numbers.
 //
-// To run them:
+// Command one plant and run one test at a time, with somebody ready to operate
+// that plant by hand:
 //
 //	export OPC_URL=http://scada.example:8080/DA
 //	export USERID=1234
 //	export PARKNO=5678                       # the park these tests may command
-//	export ENERGONTROL_TEST_PLANTS=4,5       # the plants these tests may command
+//	export ENERGONTROL_TEST_PLANTS=4         # the plant this test may command
 //	export ENERGONTROL_ALLOW_LIVE_CONTROL=yes-i-know
-//	go test -tags opc_integration -run TestLive -v -count=1 -timeout 60m ./test
+//	go test -tags opc_integration -run '^TestLiveRbhCycle$' -v -count=1 -timeout 60m ./test
+//
+// The tests that command something are TestLiveStopThenStart, TestLiveRbhCycle
+// and TestLiveReset. The reset test currently refuses plant numbers 1 to 3. That
+// is an interim restriction.
+//
+// Expect TestLiveStopThenStart to leave the plant stopped on a server that keeps
+// a plant's session closed for a while after a stop. The start it sends right
+// after the stop is then not accepted, the test fails, and its cleanup does not
+// send a second one. Start the plant by hand once you have checked it.
 //
 // -count=1 is not optional: without it go test may answer a repeated run from
 // its cache, printing the old PASS without having sent or read anything.
 //
-// -timeout has to cover the cleanups, which work on one plant after the other. If
-// it runs out, the process is killed and plants stay as they are at that moment,
-// so a test that could run into it sends nothing and names the value to use. 60m
-// is enough for two plants. The same test process commands nothing more once a
-// commanding test has failed.
+// -timeout has to cover the cleanup as well. If it runs out, the process is
+// killed and the plant stays as it is at that moment. A test that could run into
+// it therefore sends nothing and prints the value your selection needs. 60m is
+// enough for one plant and one test.
+//
+// The clocks of this machine and of the server have to agree. A commanding test
+// treats a state that is more than 10 seconds old as unreadable, and sends
+// nothing on the strength of it.
 //
 // Every test verifies the park number before it sends anything, so a set of
 // credentials pointed at the wrong park stops the run instead of commanding
 // somebody else's turbines. Then it verifies that every selected plant is
-// running, and fails without sending anything if one is not.
+// running, and fails without sending anything if one is not. Once a commanding
+// test has failed, the same run commands nothing more.
 //
-// The reset test refuses to run if plant 1, 2 or 3 is selected.
+// Every commanding test that got as far as sending something ends with one line
+// per plant that contains "LIVE-SUMMARY". Look for these lines, whether the
+// test passed or not. "CHECK THIS PLANT" in one of them means that the plant is
+// not known to be the way it was found. "LEFT STOPPED" means that this suite has
+// no start pending for it; a plant that "MAY STILL START" can start at any
+// moment. Somebody else can start either of them at any time.
 //
-// Each cleanup reports every plant on a line of its own, whether the test passed
-// or not. Look for "LIVE-SUMMARY" in the output, and for "CHECK THIS PLANT" in
-// those lines: such a plant is not known to be the way it was found. "LEFT
-// STOPPED" means that no start of this suite is pending; a plant that "MAY STILL
-// START" can start at any moment.
-//
-// The cleanup does not run if the test process is killed, with Ctrl-C for
-// example, so check the plants yourself in that case.
+// If there is no such line although something was sent, the process was killed,
+// with Ctrl-C for example, and nothing was cleaned up. Check the plant yourself.
 //
 // The suite lives in a package of its own, which has two consequences worth
 // having. Tests that move real machinery are physically separated from the ones
