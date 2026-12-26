@@ -2,7 +2,8 @@ name: ci
 
 on:
   push:
-    branches: [main, v2-hardening]
+    # dev1 is the integration branch: changes are collected there before main.
+    branches: [main, dev1]
   pull_request:
 
 permissions:
