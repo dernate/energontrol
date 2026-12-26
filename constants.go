@@ -2,7 +2,7 @@ package energontrol
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -323,7 +323,7 @@ func IceDetStatusStrings(status uint64) []string {
 			bits = append(bits, mask)
 		}
 	}
-	sort.Slice(bits, func(i, j int) bool { return bits[i] < bits[j] })
+	slices.Sort(bits)
 	out := make([]string, 0, len(bits))
 	for _, b := range bits {
 		out = append(out, iceDetStatusNames[b])
@@ -463,7 +463,7 @@ func RbhStatusStrings(status uint64) []string {
 			bits = append(bits, mask)
 		}
 	}
-	sort.Slice(bits, func(i, j int) bool { return bits[i] < bits[j] })
+	slices.Sort(bits)
 	out := make([]string, 0, len(bits))
 	for _, b := range bits {
 		out = append(out, rbhStatusNames[b])

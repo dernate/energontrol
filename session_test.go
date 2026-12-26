@@ -887,7 +887,7 @@ func TestSpecUnreportedSessionIDDoesNotFail(t *testing.T) {
 }
 
 func TestSpecSessionIDIsNeverZero(t *testing.T) {
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		cred, err := newSessionCred()
 		if err != nil {
 			t.Fatal(err)

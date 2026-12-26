@@ -127,7 +127,7 @@ func TestRbhAutoOffMatchesOriginalExpression(t *testing.T) {
 	original := func(a uint64) bool {
 		return (a&RbhManualOnSCADA != 0) != ((a&RbhAutoOffWEA) != 0) && (a&RbhManualOnSCADA) == 0
 	}
-	for a := uint64(0); a < 64; a++ {
+	for a := range uint64(64) {
 		// The installation bit is a separate question in v2, so set it here.
 		status := a | RbhInstalled
 		if got, want := rbhSatisfied(status, RbhSetAutoOff), original(a); got != want {

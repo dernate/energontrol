@@ -504,13 +504,7 @@ func percentileIndex(n, pct int) int {
 	if n == 0 {
 		return 0
 	}
-	i := (pct*n + 99) / 100 // ceil(pct/100 * n)
-	if i < 1 {
-		i = 1
-	}
-	if i > n {
-		i = n
-	}
+	i := min(max((pct*n+99)/100, 1), n) // ceil(pct/100 * n), kept in 1..n
 	return i - 1
 }
 
@@ -638,10 +632,7 @@ func (r *report) table(header []string, rows func(add func(...string))) {
 
 // wrapIndent wraps s to width, indenting continuation lines by indent spaces.
 func wrapIndent(s string, indent, width int) string {
-	limit := width - indent
-	if limit < 20 {
-		limit = 20
-	}
+	limit := max(width-indent, 20)
 	var out strings.Builder
 	line := 0
 	for i, word := range strings.Fields(s) {

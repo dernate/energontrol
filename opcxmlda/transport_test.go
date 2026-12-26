@@ -57,8 +57,8 @@ func envelope(inner string) string {
 func requestedItemNames(payload string) []string {
 	var names []string
 	for _, part := range strings.Split(payload, `:Items ItemName="`)[1:] {
-		if end := strings.Index(part, `"`); end >= 0 {
-			names = append(names, part[:end])
+		if before, _, ok := strings.Cut(part, `"`); ok {
+			names = append(names, before)
 		}
 	}
 	return names
@@ -1190,7 +1190,7 @@ func TestToUint64(t *testing.T) {
 // The OPC XML-DA option names are XML attribute names and therefore case
 // sensitive. v1 sent "returnItemName", which a server ignores.
 func TestRequestOptionsUseSpecCasing(t *testing.T) {
-	for _, opts := range []map[string]interface{}{readOptions(0), writeOptions()} {
+	for _, opts := range []map[string]any{readOptions(0), writeOptions()} {
 		for key := range opts {
 			if key[0] < 'A' || key[0] > 'Z' {
 				t.Errorf("option %q does not use the casing from the specification", key)

@@ -832,7 +832,7 @@ func TestTheLogNeverCarriesTheUserID(t *testing.T) {
 	}
 
 	if strings.Contains(logged, userID) {
-		for _, line := range strings.Split(strings.TrimSpace(logged), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(logged), "\n") {
 			if strings.Contains(line, userID) {
 				t.Errorf("the log carries the user id: %s", line)
 			}

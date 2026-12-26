@@ -56,8 +56,8 @@ const (
 // the most accurate data available", which is a demand, not the absence of one.
 // Sending it for a caller who never asked would turn every read into a device
 // read.
-func readOptions(maxAge time.Duration) map[string]interface{} {
-	opts := map[string]interface{}{
+func readOptions(maxAge time.Duration) map[string]any {
+	opts := map[string]any{
 		optReturnItemName:  true,
 		optReturnItemTime:  true,
 		optReturnErrorText: true,
@@ -72,8 +72,8 @@ func readOptions(maxAge time.Duration) map[string]interface{} {
 	return opts
 }
 
-func writeOptions() map[string]interface{} {
-	return map[string]interface{}{
+func writeOptions() map[string]any {
+	return map[string]any{
 		optReturnItemName:  true,
 		optReturnItemPath:  true,
 		optReturnErrorText: true,
@@ -421,7 +421,7 @@ func correlate(names, handles []string, items []gopcxmlda.TItem) (map[string]gop
 // encoding choice into an unverifiable session.
 func toUint64Slice(v any) ([]uint64, error) {
 	switch a := v.(type) {
-	case []interface{}:
+	case []any:
 		out := make([]uint64, 0, len(a))
 		for i, e := range a {
 			n, err := toUint64(e)

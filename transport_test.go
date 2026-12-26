@@ -17,7 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -648,7 +648,7 @@ func (f *fakeOPC) Browse(ctx context.Context, path string, filter BrowseFilter) 
 		for p := range f.Branches {
 			plants = append(plants, p)
 		}
-		sort.Slice(plants, func(i, j int) bool { return plants[i] < plants[j] })
+		slices.Sort(plants)
 		var out []Node
 		for _, p := range plants {
 			out = append(out, Node{

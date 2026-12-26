@@ -138,7 +138,7 @@ func TestItemTraceDistinguishesTheThreeOutcomes(t *testing.T) {
 
 func TestWrapIndentKeepsWordsWhole(t *testing.T) {
 	got := wrapIndent("the quick brown fox jumps over the lazy dog", 4, 24)
-	for _, line := range strings.Split(got, "\n") {
+	for line := range strings.SplitSeq(got, "\n") {
 		if len(line) > 24 {
 			t.Errorf("line longer than the limit: %q", line)
 		}

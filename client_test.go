@@ -176,15 +176,13 @@ func TestCommandsForOnePlantAreSerialised(t *testing.T) {
 
 	c := New(f, WithSessionPolling(time.Millisecond, 500*time.Millisecond))
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 4 {
+		wg.Go(func() {
 			// Overlapping plant sets: plant 2 is in every call.
 			if _, err := c.Reset(context.Background(), testUser, 2, 5); err != nil {
 				t.Errorf("Reset: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

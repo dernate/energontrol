@@ -956,7 +956,7 @@ func (a *app) ask(prompt string) (string, bool) {
 
 func parsePlants(s string) ([]uint8, error) {
 	var out []uint8
-	for _, field := range strings.Split(s, ",") {
+	for field := range strings.SplitSeq(s, ",") {
 		field = strings.TrimSpace(field)
 		if field == "" {
 			continue

@@ -87,7 +87,7 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	} else if commanding {
 		t.Skip("PARKNO must name the park these tests may command")
 	}
-	for _, field := range strings.Split(os.Getenv("ENERGONTROL_TEST_PLANTS"), ",") {
+	for field := range strings.SplitSeq(os.Getenv("ENERGONTROL_TEST_PLANTS"), ",") {
 		field = strings.TrimSpace(field)
 		if field == "" {
 			continue

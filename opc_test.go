@@ -44,7 +44,7 @@ func TestQualityUsable(t *testing.T) {
 
 func TestSessionCredentialsAreDistinct(t *testing.T) {
 	seen := make(map[uint16]int)
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		cred, err := newSessionCred()
 		if err != nil {
 			t.Fatalf("newSessionCred: %v", err)
