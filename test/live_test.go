@@ -16,7 +16,13 @@
 //
 // Every test verifies the park number before it sends anything, so a set of
 // credentials pointed at the wrong park stops the run instead of commanding
-// somebody else's turbines.
+// somebody else's turbines. Then it verifies that every selected plant is
+// running, and fails without sending anything if one is not.
+//
+// Watch the end of the output: a plant a test could not put back the way it was
+// found is reported in capitals, as "PLANT 4 LEFT STOPPED" for example. The
+// cleanup does not run if the test process is killed, by Ctrl-C or by the
+// -timeout of go test, so check the plants yourself in that case.
 //
 // The suite lives in a package of its own, which has two consequences worth
 // having. Tests that move real machinery are physically separated from the ones
@@ -133,7 +139,7 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 // A plant that is stopped may be stopped for ice, for species protection or
 // because somebody is working on it. Stopping it again would lose that reason,
 // and starting, heating or resetting it would be worse.
-func requireRunning(t *testing.T, env liveEnv) energontrol.PlantStates {
+func requireRunning(t *testing.T, env liveEnv) {
 	t.Helper()
 	states, err := env.client.PlantCtrlState(context.Background(), env.plants...)
 	if err != nil {
@@ -142,7 +148,6 @@ func requireRunning(t *testing.T, env liveEnv) energontrol.PlantStates {
 	if err := checkCtrlStates(env.plants, states, energontrol.CtrlStart); err != nil {
 		t.Fatalf("these tests only command plants that are running — no command was sent:\n%v", err)
 	}
-	return states
 }
 
 func TestLiveServerAvailable(t *testing.T) {
@@ -208,17 +213,14 @@ func TestLivePlantState(t *testing.T) {
 func TestLiveStopThenStart(t *testing.T) {
 	env := requireLive(t, true)
 	ctx := context.Background()
+	requireRunning(t, env)
 
-	before := requireRunning(t, env)
+	var stopped, started energontrol.Results
 	t.Cleanup(func() {
-		// Put every plant back the way it was found.
-		for _, s := range before {
-			if s.Err != nil || s.Ctrl != energontrol.CtrlStart {
-				continue
-			}
-			if _, err := env.client.Start(context.Background(), env.userID, s.PlantNo); err != nil {
-				t.Errorf("restoring plant %d: %v", s.PlantNo, err)
-			}
+		// Every plant was found running. Start those this test stopped and did
+		// not start again, and report every plant that cannot be accounted for.
+		for _, p := range env.plants {
+			restart(t, env, p, stopped, started)
 		}
 	})
 
@@ -226,20 +228,66 @@ func TestLiveStopThenStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	for _, r := range stopped {
-		t.Logf("stop: %s", r)
-		if !r.InRequestedState() {
-			t.Errorf("plant %d did not stop: %v", r.PlantNo, r.Err)
-		}
+	logResults(t, "stop", stopped)
+	// Every plant was running a moment ago, so one that is already stopped was
+	// stopped by somebody else and is not this test's to start again.
+	if err := checkResults(env.plants, stopped, energontrol.OutcomeCommanded); err != nil {
+		t.Fatalf("not every plant was stopped by this test:\n%v", err)
 	}
-	assertCtrlState(t, env, energontrol.CtrlStop90)
+	// Nothing is started unless every plant reports exactly the stop commanded
+	// here: any other state is somebody else's, or not known.
+	if err := waitCtrlState(t, env, energontrol.CtrlStop90, env.plants...); err != nil {
+		t.Fatalf("not every plant reports the stop:\n%v", err)
+	}
 
-	started, err := env.client.Start(ctx, env.userID, env.plants...)
+	started, err = env.client.Start(ctx, env.userID, env.plants...)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	for _, r := range started {
-		t.Logf("start: %s", r)
+	logResults(t, "start", started)
+	if err := checkResults(env.plants, started, energontrol.OutcomeCommanded); err != nil {
+		t.Fatalf("not every plant was started by this test:\n%v", err)
+	}
+	if err := waitCtrlState(t, env, energontrol.CtrlStart, env.plants...); err != nil {
+		t.Fatalf("not every plant reports the start:\n%v", err)
+	}
+}
+
+// restart puts one plant that TestLiveStopThenStart found running back into
+// operation if that test stopped it. Whatever it cannot restore fails the test
+// with a message naming the plant and the state it is left in.
+func restart(t *testing.T, env liveEnv, plant uint8, stopped, started energontrol.Results) {
+	t.Helper()
+	now := energontrol.PlantState{PlantNo: plant}
+	now.Err = eventually(t, func() error {
+		states, err := env.client.PlantCtrlState(context.Background(), plant)
+		if err != nil {
+			return err
+		}
+		s, ok := states.Get(plant)
+		if !ok {
+			return energontrol.ErrItemMissing
+		}
+		now.Ctrl = s.Ctrl
+		return s.Err
+	})
+	start, err := decideRestart(plant, stopped, started, now)
+	if err != nil {
+		t.Error(err)
+	}
+	if !start {
+		return
+	}
+	res, err := env.client.Start(context.Background(), env.userID, plant)
+	if err == nil {
+		logResults(t, "cleanup start", res)
+		err = checkResults([]uint8{plant}, res, energontrol.OutcomeCommanded, energontrol.OutcomeAlreadyInState)
+	}
+	if err == nil {
+		err = waitCtrlState(t, env, energontrol.CtrlStart, plant)
+	}
+	if err != nil {
+		t.Errorf("PLANT %d LEFT STOPPED: this test stopped it and could not start it again: %v", plant, err)
 	}
 }
 
@@ -250,25 +298,60 @@ func TestLiveRbhCycle(t *testing.T) {
 	requireRunning(t, env)
 	before, err := env.client.PlantRbhState(ctx, env.plants...)
 	if err != nil {
-		t.Fatalf("reading the heating state: %v", err)
+		t.Fatalf("reading the heating state: %v — no command was sent", err)
 	}
-	if err := before.Err(); err != nil {
-		t.Fatalf("the heating state of some plants could not be established: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := env.client.RbhStandard(context.Background(), env.userID, env.plants...); err != nil {
-			t.Errorf("restoring the heating to standard: %v", err)
-		}
-	})
 	for _, s := range before {
 		t.Logf("heating before: %s", s)
 	}
-	res, err := env.client.RbhOn(ctx, env.userID, env.plants...)
+	restore, err := checkHeatingBaseline(env.plants, before)
+	if err != nil {
+		t.Fatalf("this test only commands a heating it can restore — no command was sent:\n%v", err)
+	}
+
+	var on energontrol.Results
+	t.Cleanup(func() {
+		for _, p := range env.plants {
+			restoreHeating(t, env, p, on, restore[p])
+		}
+	})
+	on, err = env.client.RbhOn(ctx, env.userID, env.plants...)
 	if err != nil {
 		t.Fatalf("RbhOn: %v", err)
 	}
-	for _, r := range res {
-		t.Logf("rbh on: %s", r)
+	logResults(t, "rbh on", on)
+	if err := checkResults(env.plants, on, energontrol.OutcomeCommanded); err != nil {
+		t.Fatalf("not every heating was switched on by this test:\n%v", err)
+	}
+	if err := waitHeating(t, env, energontrol.RbhSetManualOn, env.plants...); err != nil {
+		t.Fatalf("not every plant reports the heating as switched on:\n%v", err)
+	}
+}
+
+// restoreHeating writes back the heating setting TestLiveRbhCycle found on one
+// plant, if that test changed it. Whatever it cannot restore fails the test with
+// a message naming the plant.
+func restoreHeating(t *testing.T, env liveEnv, plant uint8, on energontrol.Results, want energontrol.RbhValue) {
+	t.Helper()
+	restore, err := decideHeatingRestore(plant, on)
+	if err != nil {
+		t.Error(err)
+	}
+	if !restore {
+		return
+	}
+	res, err := env.client.SetRbh(context.Background(), env.userID, want, plant)
+	if err == nil {
+		logResults(t, "cleanup rbh", res)
+		// "Already in state" is not enough here. The heating was switched on, so
+		// a plant that reports the old setting either lags behind, and heats once
+		// it has caught up, or was changed by somebody else.
+		err = checkResults([]uint8{plant}, res, energontrol.OutcomeCommanded)
+	}
+	if err == nil {
+		err = waitHeating(t, env, want, plant)
+	}
+	if err != nil {
+		t.Errorf("HEATING OF PLANT %d NOT RESTORED: it was set to %s before this test: %v", plant, want, err)
 	}
 }
 
@@ -279,40 +362,61 @@ func TestLiveReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	for _, r := range res {
-		t.Logf("reset: %s", r)
+	logResults(t, "reset", res)
+	if err := checkResults(env.plants, res, energontrol.OutcomeCommanded); err != nil {
+		t.Fatalf("not every plant was reset:\n%v", err)
 	}
 }
 
-// assertCtrlState waits for the SCADA to reflect a commanded state.
+func logResults(t *testing.T, what string, results energontrol.Results) {
+	t.Helper()
+	for _, r := range results {
+		t.Logf("%s: %s", what, r)
+	}
+}
+
+// waitCtrlState waits for the SCADA to reflect a commanded state.
 //
 // This is the monitoring loop the package documentation prescribes: reaching
 // the end of a session is not evidence that the turbine moved, so the state has
 // to be polled until it reports what was asked for.
-func assertCtrlState(t *testing.T, env liveEnv, want energontrol.CtrlValue) {
+func waitCtrlState(t *testing.T, env liveEnv, want energontrol.CtrlValue, plants ...uint8) error {
+	t.Helper()
+	return eventually(t, func() error {
+		states, err := env.client.PlantCtrlState(context.Background(), plants...)
+		if err != nil {
+			return err
+		}
+		return checkCtrlStates(plants, states, want)
+	})
+}
+
+// waitHeating is waitCtrlState for the heating.
+func waitHeating(t *testing.T, env liveEnv, want energontrol.RbhValue, plants ...uint8) error {
+	t.Helper()
+	return eventually(t, func() error {
+		states, err := env.client.PlantRbhState(context.Background(), plants...)
+		if err != nil {
+			return err
+		}
+		return checkHeating(plants, states, want)
+	})
+}
+
+// eventually repeats a check, which must only read, until it succeeds. It
+// returns the last error if that does not happen in time.
+func eventually(t *testing.T, check func() error) error {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		states, err := env.client.PlantCtrlState(context.Background(), env.plants...)
-		if err != nil {
-			t.Fatalf("PlantCtrlState: %v", err)
-		}
-		all := true
-		for _, s := range states {
-			// A plant whose state is unknown has not reached the target state:
-			// unknown is never "yes".
-			if s.Err != nil || s.Ctrl != want {
-				all = false
-				t.Logf("%s, waiting for %s", s, want)
-			}
-		}
-		if all {
-			return
+		err := check()
+		if err == nil {
+			return nil
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("plants did not reach %s within the timeout", want)
-			return
+			return err
 		}
+		t.Logf("waiting: %v", err)
 		time.Sleep(2 * time.Second)
 	}
 }
