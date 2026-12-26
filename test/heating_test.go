@@ -147,7 +147,7 @@ func checkHeatingBaseline(plants []uint8, states energontrol.RbhStates) (map[uin
 // most recent read of the heating returned, or nil if that read failed.
 //
 // The heating has to show this test's own setting. Whatever else it shows was
-// set by somebody else, and writing the setting found before the test would
+// set by somebody or something else, and writing the setting found before the test would
 // undo that: it could hand a heating back to the automatic system right after an
 // operator has suppressed it. A fault or an additional source of heat does not
 // matter, the setting is still this test's.
@@ -236,9 +236,9 @@ func restoreHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 		// expected to show another setting.
 		written bool
 	)
-	// watch reads the heating until check accepts it, somebody else is found to
-	// have changed it, or the bound has passed. It describes the last read if
-	// check did not accept that.
+	// watch reads the heating until check accepts it, somebody or something else
+	// is found to have changed it, or the bound has passed. It describes the last
+	// read if check did not accept that.
 	watch := func(bound time.Duration, check func(uint64) error) error {
 		var problem error
 		reads, elapsed, _ := poll(ctx, ops, bound, func() bool {
@@ -266,8 +266,8 @@ func restoreHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 		switch {
 		case changed:
 			return "", fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT SHOWS A SETTING THIS TEST DID NOT MAKE:"+
-				" it was seen switched on, then two reads in a row reported another setting, so somebody else changed"+
-				" it and nothing was sent to undo that; it was set to %s before this test: %w",
+				" it was seen switched on, then two reads in a row reported another setting, so somebody or something"+
+				" else changed it and nothing was sent to undo that; it was set to %s before this test: %w",
 				plant, found.restore, problem)
 		case sawOn:
 			return notRestored("the last read does not show the setting this test made, so nothing was sent", problem)

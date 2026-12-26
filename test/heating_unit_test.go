@@ -255,10 +255,10 @@ func TestCleanUpHeating(t *testing.T) {
 		// Standard would hand the heating back to it.
 		{name: "changed by an operator", on: ok, sawOn: true, found: off, states: words(hAutoOff),
 			calls:   []string{"read 0x9002 x3", "read Start"},
-			problem: []string{changed, "nothing was sent", "it was seen switched on"}},
+			problem: []string{changed, "it was seen switched on", "so somebody or something else changed it and nothing was sent"}},
 		{name: "changed back by an operator", on: ok, sawOn: true, found: off, states: words(hOff),
 			calls: []string{"read 0x9000 x3", "read Start"}, problem: []string{changed}},
-		// One read is not enough to say that somebody else changed it.
+		// One read is not enough to say that somebody or something else changed it.
 		{name: "one read shows another setting", on: ok, sawOn: true, found: off, states: words(hAutoOff, hOn, hOff),
 			sets: []command{ok}, note: "set back",
 			calls: []string{"read 0x9002", "read 0x900a", "SET Standard", "read 0x9000 x2", "read Start"}},
