@@ -22,9 +22,9 @@ type resetOps interface {
 // from before the reset.
 func resetSettle() time.Duration { return stateAge(true) + pollEvery }
 
-// concludeReset waits for resetSettle and then reads one plant after the reset test and returns what to tell
-// the operator: a note if it is known what happened and the plant is running, an
-// error if not.
+// concludeReset waits for resetSettle, reads the plant once and returns what to
+// tell the operator. That is a note if the outcome of the reset is known and the
+// plant is running, and an error otherwise.
 func concludeReset(ctx context.Context, ops resetOps, plant uint8, reset command) (string, error) {
 	begin := ops.now()
 	waited := ops.sleep(ctx, resetSettle())

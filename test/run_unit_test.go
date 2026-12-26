@@ -46,6 +46,9 @@ func TestBudgets(t *testing.T) {
 			heating-heatingBudget(n-1) < 2*settleTime+restoreTime+commandTime) {
 			t.Errorf("%d plants: the cleanup of the last one is not budgeted for", n)
 		}
+		if n > 1 && reset-resetBudget(n-1) < resetSettle()+requestTime {
+			t.Errorf("%d plants: the wait and the read after the reset of the last one are not budgeted for", n)
+		}
 	}
 	// The header of live_test.go documents 60m for one plant and one test.
 	for name, budget := range map[string]time.Duration{
