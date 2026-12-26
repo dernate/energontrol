@@ -218,7 +218,7 @@ func restoreHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 	case fateNotSent, fateRefused, fateNotReserved:
 		return "this test did not change the heating", nil
 	case fateNotNeeded:
-		return "", fmt.Errorf("HEATING OF PLANT %d SWITCHED ON BY SOMEBODY ELSE:"+
+		return "", fmt.Errorf("HEATING OF PLANT %d SWITCHED ON BY SOMEBODY OR SOMETHING ELSE:"+
 			" it was off before this test and on when it was to be switched on, so nothing was sent", plant)
 	case fateUnconfirmed:
 		return "", fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON:"+

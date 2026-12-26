@@ -373,10 +373,10 @@ func TestCleanUpHeating(t *testing.T) {
 			calls: []string{"read 0x0", "read Start"}, problem: []string{"HEATING OF PLANT 4 UNKNOWN", "not available"}},
 		{name: "already heating", on: sent(resAlready), found: off, states: words(hOn),
 			calls:   []string{"read 0x900a", "read Start"},
-			problem: []string{"HEATING OF PLANT 4 SWITCHED ON BY SOMEBODY ELSE", "Heating manually on (SCADA)"}},
+			problem: []string{"HEATING OF PLANT 4 SWITCHED ON BY SOMEBODY OR SOMETHING ELSE", "Heating manually on (SCADA)"}},
 		{name: "already heating, off again", on: sent(resAlready), found: off, states: words(hOff),
 			calls:   []string{"read 0x9000", "read Start"},
-			problem: []string{"HEATING OF PLANT 4 SWITCHED ON BY SOMEBODY ELSE"}},
+			problem: []string{"HEATING OF PLANT 4 SWITCHED ON BY SOMEBODY OR SOMETHING ELSE"}},
 
 		{name: "failed", on: sent(resFailed), found: off, states: words(hOff), calls: []string{"read 0x9000", "read Start"},
 			problem: []string{notRestored, "occupied", "status word 36864"}},
