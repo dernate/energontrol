@@ -312,7 +312,7 @@ func TestLiveStopThenStart(t *testing.T) {
 	}
 }
 
-// liveOps is turbineOps and heatingOps against the real park.
+// liveOps is turbineOps, heatingOps and resetOps against the real park.
 type liveOps struct {
 	t   *testing.T
 	env liveEnv
@@ -432,14 +432,26 @@ func TestLiveReset(t *testing.T) {
 	requireTime(t, env, resetBudget)
 	requireRunning(t, env)
 	logBeforeReset(t, env)
-	res := send(context.Background(), func(ctx context.Context) (energontrol.Results, error) {
+
+	var reset command
+	t.Cleanup(func() {
+		for _, p := range env.plants {
+			note, err := concludeReset(context.Background(), liveOps{t, env}, p, reset)
+			if err != nil {
+				t.Error(err)
+			}
+			t.Log(summaryLine("reset", p, note, err))
+		}
+	})
+	reset.attempted = true
+	reset = send(context.Background(), func(ctx context.Context) (energontrol.Results, error) {
 		return env.client.Reset(ctx, env.userID, env.plants...)
 	})
-	if res.err != nil {
-		t.Fatalf("Reset: %v", res.err)
+	if reset.err != nil {
+		t.Fatalf("Reset: %v", reset.err)
 	}
-	logResults(t, "reset", res.results)
-	if err := checkResults(env.plants, res.results, energontrol.OutcomeCommanded); err != nil {
+	logResults(t, "reset", reset.results)
+	if err := checkResults(env.plants, reset.results, energontrol.OutcomeCommanded); err != nil {
 		t.Fatalf("not every plant was reset:\n%v", err)
 	}
 }

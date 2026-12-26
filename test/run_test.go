@@ -70,7 +70,9 @@ func heatingBudget(plants int) time.Duration {
 	return body + time.Duration(plants)*cleanup + timeMargin
 }
 
-func resetBudget(int) time.Duration { return 4*requestTime + commandTime + timeMargin }
+func resetBudget(plants int) time.Duration {
+	return 3*requestTime + commandTime + time.Duration(plants)*requestTime + timeMargin
+}
 
 // runTimeout is the -timeout that is enough for the whole suite.
 func runTimeout(plants int) time.Duration {
