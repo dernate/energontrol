@@ -33,6 +33,28 @@ linters:
     - predeclared
     - usetesting
     - misspell
+    # An HTTP response body left open leaks a connection, and a request built
+    # without a context cannot be abandoned: against an unresponsive SCADA
+    # that is a control loop which hangs.
+    - bodyclose
+    - noctx
+    # A fresh context.Background() below a caller's context silently discards
+    # the caller's deadline and cancellation.
+    - contextcheck
+    # Sentinels are named ErrX and error types XError, so that they are
+    # recognised for what they are at the call site.
+    - errname
+    # A conversion that changes nothing hides the ones that truncate, and a
+    # nolint that suppresses nothing hides the next real finding.
+    - unconvert
+    - nolintlint
+    # Per-iteration loop variables make the old copy redundant.
+    - copyloopvar
+    # Bidirectional control characters can make source read differently from
+    # what the compiler sees.
+    - bidichk
+    # Keeps the code at what `go fix` produces for the go line in go.mod.
+    - modernize
 
   settings:
     exhaustive:
