@@ -280,8 +280,7 @@ func itemLevelOnly(err error) bool {
 		return false
 	}
 	for _, e := range leaves {
-		var opcErr *gopcxmlda.OpcResponseError
-		if !errors.As(e, &opcErr) {
+		if _, ok := errors.AsType[*gopcxmlda.OpcResponseError](e); !ok {
 			return false
 		}
 	}

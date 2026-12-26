@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -515,8 +516,7 @@ func TestAdapterSoapFaultIsARequestFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("a SOAP fault produced no error")
 	}
-	var fault *gopcxmlda.SoapFaultError
-	if !errors.As(err, &fault) {
+	if _, ok := errors.AsType[*gopcxmlda.SoapFaultError](err); !ok {
 		t.Errorf("err = %v, want it to carry the SOAP fault", err)
 	}
 }
@@ -670,11 +670,11 @@ func TestAdapterCorrelatesReorderedResponses(t *testing.T) {
 	tr := newAdapterTest(t, func(action, body string) string {
 		reqs := requestItems(body)
 		var items strings.Builder
-		for i := len(reqs) - 1; i >= 0; i-- {
+		for _, req := range slices.Backward(reqs) {
 			// The value encodes the plant number, so a mismatch is visible.
 			var plant uint64
-			_, _ = fmt.Sscanf(reqs[i].name, "Loc/Wec/Plant%d/", &plant)
-			items.WriteString(goodItem(reqs[i], plant))
+			_, _ = fmt.Sscanf(req.name, "Loc/Wec/Plant%d/", &plant)
+			items.WriteString(goodItem(req, plant))
 		}
 		return readReply(items.String(), "")
 	})
