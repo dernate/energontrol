@@ -1,9 +1,11 @@
 package live
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dernate/energontrol/v2"
 )
@@ -19,7 +21,7 @@ func TestConcludeReset(t *testing.T) {
 		note    string
 		problem []string
 	}{
-		{name: "confirmed", reset: sent(resCommanded), ctrl: reads(running), note: "reset by this test; reports running"},
+		{name: "confirmed", reset: sent(resCommanded), ctrl: reads(running), note: "reset by this test; reports running, read 12s after the command returned"},
 		{name: "confirmed, stopped", reset: sent(resCommanded), ctrl: reads(stop90),
 			problem: []string{"PLANT 4 IS NOT RUNNING ANY MORE", "Stop90"}},
 		{name: "confirmed, unreadable", reset: sent(resCommanded), ctrl: unreadable,
@@ -40,6 +42,10 @@ func TestConcludeReset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakePlant{t: t, ctrl: tc.ctrl}
 			note, err := concludeReset(t.Context(), f, 4, tc.reset)
+			// The value read must not be able to date from before the reset.
+			if waited := f.clock.Sub(time.Time{}); waited <= stateAge(true) {
+				t.Errorf("read %s after the reset, while a value may be %s old", waited, stateAge(true))
+			}
 			if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "read ") {
 				t.Errorf("operations %q, want exactly one read", f.calls)
 			}
@@ -55,4 +61,12 @@ func TestConcludeReset(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Without the wait the state may be the one from before the reset.
+func TestConcludeResetHonoursTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := concludeReset(ctx, &fakePlant{t: t, ctrl: reads(running)}, 4, sent(resCommanded))
+	wantError(t, err, "PLANT 4 STATE UNKNOWN", "may date from before the reset")
 }

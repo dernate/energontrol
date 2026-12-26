@@ -472,10 +472,10 @@ func TestLiveReset(t *testing.T) {
 }
 
 // logBeforeReset records what the library can read about the plants before their
-// faults are acknowledged, on top of the control state requireRunning has logged.
-// It cannot read the faults themselves: the heating
-// word has a fault bit, for the heating only. An unreadable state is logged and
-// does not stop the test, which has established that every plant is running.
+// faults are acknowledged, on top of the control state requireRunning has
+// logged. It cannot read the faults themselves: the heating word has a fault
+// bit, for the heating only. An unreadable state is logged and does not stop the
+// test, which has established that every plant is running.
 func logBeforeReset(t *testing.T, env liveEnv) {
 	t.Helper()
 	ctx := context.Background()
