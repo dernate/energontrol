@@ -9,9 +9,18 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request makes the run for the previous one pointless.
+# Every other run gets a group of its own: a push to main or dev1 is the record
+# of that commit and must neither be cancelled nor be dropped while waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A hung test must not hold a runner for the six hours GitHub allows.
+    timeout-minutes: 15
     steps:
       # Actions are pinned to a commit: a tag can be moved to other code after
       # it was reviewed, a commit cannot. The comment names the version, and
