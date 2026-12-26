@@ -65,6 +65,14 @@ jobs:
             exit 1
           fi
 
+      # The downloaded modules have to match what was downloaded before, and
+      # go.mod and go.sum have to be what the code actually asks for.
+      - name: go mod verify
+        run: go mod verify
+
+      - name: go mod tidy
+        run: go mod tidy -diff
+
       - name: go vet
         run: go vet ./...
 
@@ -126,3 +134,83 @@ jobs:
             echo "coverage ${total}% is below the 88% floor"
             exit 1
           }
+
+  # The oldest Go that go.mod allows: its go line, "go 1.26", admits 1.26.0.
+  # A consumer of the module may build with exactly that.
+  oldest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # go.mod also has a toolchain line naming a later patch. With the default,
+      # "auto", the go command would download that toolchain and switch to it
+      # without failing, and this job would not test 1.26.0 at all. "local"
+      # keeps the installed compiler; it ignores the toolchain line and only
+      # enforces the go line. setup-go sets the same value itself, but what this
+      # job tests should not depend on that.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.0'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+  # The newest released Go, so that a new minor shows up here before anyone has
+  # to move to it.
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go vet (live tests)
+        run: go vet -tags opc_integration ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+  # 32-bit, where int has 32 bits. There is no race detector for it.
+  arch386:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOARCH: '386'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
