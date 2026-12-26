@@ -49,7 +49,6 @@ package live
 import (
 	"context"
 	"log/slog"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -98,9 +97,9 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	if rawURL == "" {
 		t.Skip("OPC_URL is not set")
 	}
-	parsed, err := url.Parse(rawURL)
+	parsed, err := parseServerURL(rawURL)
 	if err != nil {
-		t.Fatalf("OPC_URL: %v", err)
+		t.Fatal(err)
 	}
 	server := &gopcxmlda.Server{Url: parsed, LocaleID: "en-us", Timeout: requestTime}
 

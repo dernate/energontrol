@@ -139,3 +139,22 @@ func TestCheckResults(t *testing.T) {
 		t.Errorf("a plain failure is called uncertain: %v", err)
 	}
 }
+
+func TestParseServerURL(t *testing.T) {
+	for _, raw := range []string{
+		"http://user:s3cret@scada.example:port/DA",
+		"http://user:s3cret%zz@scada.example/DA",
+		"http://us er:s3cret@scada.example/DA",
+		"user:s3cret@scada.example/DA\x7f",
+		":s3cret",
+	} {
+		_, err := parseServerURL(raw)
+		wantError(t, err, "OPC_URL")
+		if err != nil && (strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user")) {
+			t.Errorf("the error shows the credentials: %v", err)
+		}
+	}
+	if u, err := parseServerURL("http://scada.example:8080/DA"); err != nil || u.Host != "scada.example:8080" {
+		t.Errorf("a valid address is refused: %v, %v", u, err)
+	}
+}

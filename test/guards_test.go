@@ -11,11 +11,23 @@ package live
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 
 	"github.com/dernate/energontrol/v2"
 )
+
+// parseServerURL parses OPC_URL. The error does not say what is wrong with it:
+// every message of net/url quotes a part of the address, which may be the part
+// that holds a password.
+func parseServerURL(v string) (*url.URL, error) {
+	u, err := url.Parse(v)
+	if err != nil {
+		return nil, errors.New("OPC_URL is not a valid address; it is not shown because it may contain credentials")
+	}
+	return u, nil
+}
 
 // parseUserID validates USERID for a test that sends commands. A missing or
 // zero id is refused: a wrong user id makes the server lock the plant for
