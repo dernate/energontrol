@@ -199,13 +199,14 @@ func TestMayRestoreHeating(t *testing.T) {
 		"manually on only":               {hOff | energontrol.RbhManualOnSCADA, false},
 		"on inside the plant":            {hOff | energontrol.RbhManualOnWEA, false},
 		"automatic heating in operation": {hOff | energontrol.RbhAutoDeicingInOperation, false},
+		"not installed, bits set":        {heatingCommand, false},
 	} {
 		if got := mayRestoreHeating(&energontrol.RbhState{Status: tc.status}); got != tc.want {
 			t.Errorf("%s: mayRestoreHeating = %t, want %t", name, got, tc.want)
 		}
 	}
-	if !mayRestoreHeating(nil) {
-		t.Error("a heating that could not be read at all is left on")
+	if mayRestoreHeating(nil) {
+		t.Error("the restore may be written although the most recent read failed")
 	}
 }
 
@@ -253,13 +254,27 @@ func TestCleanUpHeating(t *testing.T) {
 		// An operator has suppressed the automatic system since. Writing
 		// Standard would hand the heating back to it.
 		{name: "changed by an operator", on: ok, sawOn: true, found: off, states: words(hAutoOff),
-			calls:   []string{"read 0x9002 x2", "read Start"},
-			problem: []string{changed, "nothing was sent", "the test saw the heating switched on"}},
+			calls:   []string{"read 0x9002 x3", "read Start"},
+			problem: []string{changed, "nothing was sent", "it was seen switched on"}},
 		{name: "changed back by an operator", on: ok, sawOn: true, found: off, states: words(hOff),
-			calls: []string{"read 0x9000 x2", "read Start"}, problem: []string{changed}},
-		{name: "changed by an operator, unreadable before and after", on: ok, sawOn: true, found: off,
-			states: append(append([]energontrol.RbhState{unreadable}, words(hAutoOff)...), unreadable),
-			calls:  []string{"read error", "read 0x9002", "read error", "read Start"}, problem: []string{changed}},
+			calls: []string{"read 0x9000 x3", "read Start"}, problem: []string{changed}},
+		// One read is not enough to say that somebody else changed it.
+		{name: "one read shows another setting", on: ok, sawOn: true, found: off, states: words(hAutoOff, hOn, hOff),
+			sets: []command{ok}, note: "set back",
+			calls: []string{"read 0x9002", "read 0x900a", "SET Standard", "read 0x9000 x2", "read Start"}},
+		{name: "two reads that do not match", on: ok, sawOn: true, found: off, states: words(hAutoOff, hOff, hOn, hOff),
+			sets: []command{ok}, note: "set back",
+			calls: []string{"read 0x9002", "read 0x9000", "read 0x900a", "SET Standard", "read 0x9000 x2", "read Start"}},
+		{name: "another setting between read errors", on: ok, sawOn: true, found: off,
+			states:  append(append([]energontrol.RbhState{unreadable}, words(hAutoOff)...), unreadable),
+			calls:   []string{"read error", "read 0x9002", "read error x45", "read Start"},
+			problem: []string{notRestored, "nothing was sent"}},
+		// A word without the "installed" bit says nothing about the setting.
+		{name: "a moment without the installed bit", on: ok, sawOn: true, found: off, states: words(0, 0, hOn, hOff),
+			sets: []command{ok}, note: "set back",
+			calls: []string{"read 0x0 x2", "read 0x900a", "SET Standard", "read 0x9000 x2", "read Start"}},
+		{name: "stays without the installed bit", on: ok, sawOn: true, found: off, states: words(0),
+			calls: []string{"read 0x0 x47", "read Start"}, problem: []string{notRestored, "not available"}},
 		{name: "never shows", on: ok, found: off, states: words(hOff),
 			calls: []string{"read 0x9000 x47", "read Start"},
 			problem: []string{notRestored, "neither the test nor the cleanup saw the heating switched on",
@@ -271,24 +286,42 @@ func TestCleanUpHeating(t *testing.T) {
 			calls:   []string{"read 0x9002", "read error x46", "read Start"},
 			problem: []string{notRestored, "nothing was sent"}},
 
-		// The setting is this test's own, or cannot be known: a heating left on
-		// is worse.
+		// Next to a fault the setting is still this test's own.
 		{name: "heating fault", on: ok, sawOn: true, found: off, states: words(append(faulted, hOff)...),
 			sets: []command{ok}, calls: []string{"read 0x980a x46", "SET Standard", "read 0x9000 x2", "read Start"},
 			problem: []string{"HEATING OF PLANT 4 RESTORED TO Standard, BUT", "Heating fault"}},
-		{name: "unreadable, then restored", on: ok, sawOn: true, found: off,
-			states: append(slices.Clone(unread), words(hOff)...), sets: []command{ok},
-			calls:   []string{"read error x46", "SET Standard", "read 0x9000 x2", "read Start"},
-			problem: []string{"HEATING OF PLANT 4 RESTORED TO Standard, BUT", "quality"}},
-		{name: "unreadable, nothing written", on: ok, sawOn: true, found: off, states: unread[:1],
-			sets: []command{sent(resAlready)}, calls: []string{"read error x46", "SET Standard", "read error", "read Start"},
-			problem: []string{notRestored, "nothing was written", "46 read(s)"}},
+		{name: "heating fault, then changed by an operator", on: ok, found: off,
+			states: words(hOn|energontrol.RbhFault, hAutoOff),
+			calls:  []string{"read 0x980a", "read 0x9002 x3", "read Start"}, problem: []string{changed}},
+
+		// If the most recent read failed, the setting is not known to be this
+		// test's own, whatever was read earlier. The library reads the plant again
+		// before it writes, and would act on whatever it finds.
+		{name: "unreadable while an operator changes it", on: ok, sawOn: true, found: off,
+			states:  append(slices.Clone(unread), words(hAutoOff)...),
+			calls:   []string{"read error x46", "read 0x9002", "read Start"},
+			problem: []string{notRestored, "nothing was sent", "quality"}},
+		{name: "own setting, then unreadable", on: ok, sawOn: true, found: off,
+			states:  append(words(hOn|energontrol.RbhFault), unreadable),
+			calls:   []string{"read 0x980a", "read error x46", "read Start"},
+			problem: []string{notRestored, "nothing was sent", "quality"}},
+		{name: "unreadable while waiting for the session", on: ok, sawOn: true, found: off,
+			states: append(words(hOn), unreadable), sets: []command{busy},
+			calls:   []string{"read 0x900a", "SET Standard", "read error x57", "read Start"},
+			problem: []string{notRestored, "quality"}},
+		{name: "readable again while waiting for the session", on: ok, sawOn: true, found: off,
+			states: append(append(words(hOn), unreadable, unreadable), words(hOn, hOff)...), sets: []command{busy, ok},
+			calls: []string{"read 0x900a", "SET Standard", "read error x2", "read 0x900a", "SET Standard",
+				"read 0x9000 x2", "read Start"}, note: "set back"},
 
 		{name: "still active after the restore", on: ok, sawOn: true, found: off,
 			states:  words(hOnActive, hOff|energontrol.RbhHeatingInOperationSCADA),
 			sets:    []command{ok},
 			calls:   []string{"read 0x910a", "SET Standard", "read 0x9100 x47", "read Start"},
 			problem: []string{"RESTORED TO Standard, BUT NOT REPORTED AS IT WAS FOUND", "over 1m30s"}},
+		{name: "the restore shows late, over another setting", on: ok, sawOn: true, found: off,
+			states: words(hOn, hOn, hAutoOff, hAutoOff, hAutoOff, hOff), sets: []command{ok}, note: "set back",
+			calls: []string{"read 0x900a", "SET Standard", "read 0x900a", "read 0x9002 x3", "read 0x9000 x2", "read Start"}},
 		{name: "changes right after the restore", on: ok, sawOn: true, found: off, states: words(hOn, hOff, hAutoOff),
 			sets: []command{ok}, calls: []string{"read 0x900a", "SET Standard", "read 0x9000", "read 0x9002", "read Start"},
 			problem: []string{"HEATING OF PLANT 4 NOT AS IT WAS FOUND"}},
@@ -299,11 +332,11 @@ func TestCleanUpHeating(t *testing.T) {
 
 		{name: "changed by somebody else while waiting", on: ok, sawOn: true, found: off, states: words(hOn, hAutoOff),
 			sets:    []command{busy},
-			calls:   []string{"read 0x900a", "SET Standard", "read 0x9002 x2", "read Start"},
+			calls:   []string{"read 0x900a", "SET Standard", "read 0x9002 x3", "read Start"},
 			problem: []string{changed}},
 		{name: "seen by the cleanup only, then changed", on: ok, found: off, states: words(hOn, hAutoOff),
 			sets:    []command{busy},
-			calls:   []string{"read 0x900a", "SET Standard", "read 0x9002 x2", "read Start"},
+			calls:   []string{"read 0x900a", "SET Standard", "read 0x9002 x3", "read Start"},
 			problem: []string{changed}},
 		{name: "restore uncertain", on: ok, sawOn: true, found: off, states: words(hOn), sets: []command{sent(resUncertain)},
 			calls:   []string{"read 0x900a", "SET Standard", "read 0x900a", "read Start"},
@@ -333,6 +366,8 @@ func TestCleanUpHeating(t *testing.T) {
 			calls: []string{"read 0x9000", "read Start"}, note: "this test did not change the heating"},
 		{name: "session not free, changed since", on: busy, found: off, states: words(hAutoOff),
 			calls: []string{"read 0x9002", "read Start"}, problem: []string{"HEATING OF PLANT 4 NOT AS IT WAS FOUND"}},
+		{name: "never sent, no installed bit now", found: off, states: words(0),
+			calls: []string{"read 0x0", "read Start"}, problem: []string{"HEATING OF PLANT 4 UNKNOWN", "not available"}},
 		{name: "already heating", on: sent(resAlready), found: off, states: words(hOn),
 			calls:   []string{"read 0x900a", "read Start"},
 			problem: []string{"HEATING OF PLANT 4 SWITCHED ON BY SOMEBODY ELSE", "Heating manually on (SCADA)"}},
