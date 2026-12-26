@@ -136,3 +136,16 @@ func checkResults(plants []uint8, results energontrol.Results, allowed ...energo
 	}
 	return errors.Join(errs...)
 }
+
+// checkResetPlants returns an error naming every plant the reset test must not
+// command.
+func checkResetPlants(plants []uint8) error {
+	var errs []error
+	for _, p := range plants {
+		if p >= 1 && p <= 3 {
+			errs = append(errs, fmt.Errorf(
+				"plant %d: the reset value for plant numbers 1–3 is under review; not sent", p))
+		}
+	}
+	return errors.Join(errs...)
+}

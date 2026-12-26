@@ -10,7 +10,7 @@
 //	export OPC_URL=http://scada.example:8080/DA
 //	export USERID=1234
 //	export PARKNO=5678                       # the park these tests may command
-//	export ENERGONTROL_TEST_PLANTS=2,4       # the plants these tests may command
+//	export ENERGONTROL_TEST_PLANTS=4,5       # the plants these tests may command
 //	export ENERGONTROL_ALLOW_LIVE_CONTROL=yes-i-know
 //	go test -tags opc_integration -run TestLive -v -count=1 -timeout 60m ./test
 //
@@ -27,6 +27,8 @@
 // credentials pointed at the wrong park stops the run instead of commanding
 // somebody else's turbines. Then it verifies that every selected plant is
 // running, and fails without sending anything if one is not.
+//
+// The reset test refuses to run if plant 1, 2 or 3 is selected.
 //
 // Each cleanup reports every plant on a line of its own, whether the test passed
 // or not. Look for "LIVE-SUMMARY" in the output, and for "CHECK THIS PLANT" in
@@ -187,6 +189,9 @@ func requireRunning(t *testing.T, env liveEnv) {
 	states, err := env.client.PlantCtrlState(context.Background(), env.plants...)
 	if err != nil {
 		t.Fatalf("reading the state before the test: %v — no command was sent", err)
+	}
+	for _, s := range states {
+		t.Logf("before the test: %s", s)
 	}
 	if err := checkCtrlStates(env.plants, states, running); err != nil {
 		t.Fatalf("these tests only command plants that are running — no command was sent:\n%v", err)
@@ -418,8 +423,12 @@ func TestLiveRbhCycle(t *testing.T) {
 
 func TestLiveReset(t *testing.T) {
 	env := requireLive(t, true)
+	if err := checkResetPlants(env.plants); err != nil {
+		t.Fatalf("no command was sent:\n%v", err)
+	}
 	requireTime(t, env, resetBudget)
 	requireRunning(t, env)
+	logBeforeReset(t, env)
 	res := send(context.Background(), func(ctx context.Context) (energontrol.Results, error) {
 		return env.client.Reset(ctx, env.userID, env.plants...)
 	})
@@ -429,6 +438,30 @@ func TestLiveReset(t *testing.T) {
 	logResults(t, "reset", res.results)
 	if err := checkResults(env.plants, res.results, energontrol.OutcomeCommanded); err != nil {
 		t.Fatalf("not every plant was reset:\n%v", err)
+	}
+}
+
+// logBeforeReset records what the library can read about the plants before their
+// faults are acknowledged, on top of the control state requireRunning has logged.
+// It cannot read the faults themselves: the heating
+// word has a fault bit, for the heating only. An unreadable state is logged and
+// does not stop the test, which has established that every plant is running.
+func logBeforeReset(t *testing.T, env liveEnv) {
+	t.Helper()
+	ctx := context.Background()
+	rbh, err := env.client.PlantRbhState(ctx, env.plants...)
+	if err != nil {
+		t.Logf("before the reset: the heating could not be read: %v", err)
+	}
+	for _, s := range rbh {
+		t.Logf("before the reset: heating: %s", s)
+	}
+	ice, err := env.client.PlantIceDetState(ctx, env.plants...)
+	if err != nil {
+		t.Logf("before the reset: the ice detection could not be read: %v", err)
+	}
+	for _, s := range ice {
+		t.Logf("before the reset: ice detection: %s", s)
 	}
 }
 

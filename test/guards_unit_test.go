@@ -140,6 +140,18 @@ func TestCheckResults(t *testing.T) {
 	}
 }
 
+func TestCheckResetPlants(t *testing.T) {
+	for p := range 256 {
+		err := checkResetPlants([]uint8{200, uint8(p)})
+		if p >= 1 && p <= 3 {
+			wantError(t, err, fmt.Sprintf("plant %d", p), "the reset value for plant numbers 1–3 is under review; not sent")
+		} else if err != nil {
+			t.Errorf("plant %d refused: %v", p, err)
+		}
+	}
+	wantError(t, checkResetPlants([]uint8{1, 9, 3}), "plant 1", "plant 3")
+}
+
 func TestParseServerURL(t *testing.T) {
 	for _, raw := range []string{
 		"http://user:s3cret@scada.example:port/DA",
