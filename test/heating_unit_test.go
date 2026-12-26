@@ -158,8 +158,12 @@ func TestNotReserved(t *testing.T) {
 	// The library fails a plant before it draws credentials for it, so none of
 	// these can carry the marker; if one ever does, it was reserved.
 	for name, c := range map[string]command{
-		"never sent":  {},
-		"whole call":  {attempted: true, err: &energontrol.SessionStateError{Want: energontrol.SessionFree}},
+		"never sent": {},
+		"whole call": {attempted: true, err: &energontrol.SessionStateError{Want: energontrol.SessionFree}},
+		"whole call, with a result": {attempted: true, err: io.ErrUnexpectedEOF,
+			results: energontrol.Results{notFree(energontrol.SessionWaitEnd)}},
+		"refused": sent(energontrol.PlantResult{PlantNo: 4, Outcome: energontrol.OutcomeNotPermitted,
+			Err: notFree(energontrol.SessionWaitEnd).Err}),
 		"other plant": sent(energontrol.PlantResult{PlantNo: 2, Outcome: energontrol.OutcomeFailed}),
 		"confirmed":   sent(resCommanded),
 		"left open": sent(failedWith(&energontrol.SessionStateError{Want: energontrol.SessionFree},
