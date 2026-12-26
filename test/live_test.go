@@ -52,6 +52,10 @@ type liveEnv struct {
 }
 
 // requireLive builds the live client, or skips the test.
+//
+// A commanding test without a usable USERID and PARKNO fails instead of
+// skipping: whoever set the environment guard meant to command turbines, and
+// has to say as whom and in which park.
 func requireLive(t *testing.T, commanding bool) liveEnv {
 	t.Helper()
 	_ = godotenv.Load()
@@ -75,17 +79,26 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 			energontrol.WithMaxStateAge(60*time.Second)),
 		server: server,
 	}
-	if v := os.Getenv("USERID"); v != "" {
-		if env.userID, err = strconv.ParseUint(v, 10, 64); err != nil {
-			t.Fatalf("USERID: %v", err)
+	if commanding {
+		// Both are checked before the first request: a command must never go out
+		// under user id 0, or be cleared by a park number nobody named.
+		if env.userID, err = parseUserID(os.Getenv("USERID")); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if v := os.Getenv("PARKNO"); v != "" {
-		if env.parkNo, err = strconv.ParseUint(v, 10, 64); err != nil {
-			t.Fatalf("PARKNO: %v", err)
+		if env.parkNo, err = parseParkNo(os.Getenv("PARKNO")); err != nil {
+			t.Fatal(err)
 		}
-	} else if commanding {
-		t.Skip("PARKNO must name the park these tests may command")
+	} else {
+		if v := os.Getenv("USERID"); v != "" {
+			if env.userID, err = strconv.ParseUint(v, 10, 64); err != nil {
+				t.Fatalf("USERID: %v", err)
+			}
+		}
+		if v := os.Getenv("PARKNO"); v != "" {
+			if env.parkNo, err = strconv.ParseUint(v, 10, 64); err != nil {
+				t.Fatalf("PARKNO: %v", err)
+			}
+		}
 	}
 	for field := range strings.SplitSeq(os.Getenv("ENERGONTROL_TEST_PLANTS"), ",") {
 		field = strings.TrimSpace(field)
