@@ -12,7 +12,16 @@
 //	export PARKNO=5678                       # the park these tests may command
 //	export ENERGONTROL_TEST_PLANTS=2,4       # the plants these tests may command
 //	export ENERGONTROL_ALLOW_LIVE_CONTROL=yes-i-know
-//	go test -tags opc_integration -run TestLive -v ./...
+//	go test -tags opc_integration -run TestLive -v -count=1 -timeout 60m ./test
+//
+// -count=1 is not optional: without it go test may answer a repeated run from
+// its cache, printing the old PASS without having sent or read anything.
+//
+// -timeout has to cover the cleanups, which work on one plant after the other. If
+// it runs out, the process is killed and plants stay as they are at that moment,
+// so a test that could run into it sends nothing and names the value to use. 60m
+// is enough for two plants. The same test process commands nothing more once a
+// commanding test has failed.
 //
 // Every test verifies the park number before it sends anything, so a set of
 // credentials pointed at the wrong park stops the run instead of commanding
@@ -25,8 +34,8 @@
 // STOPPED" means that no start of this suite is pending; a plant that "MAY STILL
 // START" can start at any moment.
 //
-// The cleanup does not run if the test process is killed, by Ctrl-C or by the
-// -timeout of go test, so check the plants yourself in that case.
+// The cleanup does not run if the test process is killed, with Ctrl-C for
+// example, so check the plants yourself in that case.
 //
 // The suite lives in a package of its own, which has two consequences worth
 // having. Tests that move real machinery are physically separated from the ones
@@ -61,6 +70,10 @@ type liveEnv struct {
 	plants []uint8
 }
 
+// earlierFailure stops the run from commanding anything after a commanding test
+// has failed, in its body or in its cleanup.
+var earlierFailure failureLatch
+
 // requireLive builds the live client, or skips the test.
 //
 // A commanding test without a usable USERID and PARKNO fails instead of
@@ -73,6 +86,14 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	if commanding && os.Getenv("ENERGONTROL_ALLOW_LIVE_CONTROL") != "yes-i-know" {
 		t.Skip("live control commands require ENERGONTROL_ALLOW_LIVE_CONTROL=yes-i-know")
 	}
+	if commanding {
+		if err := earlierFailure.check(); err != nil {
+			t.Fatal(err)
+		}
+		// Registered before any other cleanup of the test, so it runs last and
+		// sees what the others reported.
+		t.Cleanup(func() { earlierFailure.record(t.Name(), t.Failed()) })
+	}
 	rawURL := os.Getenv("OPC_URL")
 	if rawURL == "" {
 		t.Skip("OPC_URL is not set")
@@ -81,7 +102,7 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	if err != nil {
 		t.Fatalf("OPC_URL: %v", err)
 	}
-	server := &gopcxmlda.Server{Url: parsed, LocaleID: "en-us", Timeout: 10 * time.Second}
+	server := &gopcxmlda.Server{Url: parsed, LocaleID: "en-us", Timeout: requestTime}
 
 	env := liveEnv{
 		client: energontrol.New(opcxmlda.New(server),
@@ -135,6 +156,25 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 		}
 	}
 	return env
+}
+
+// requireTime fails the test if go test could kill the process before the test
+// has cleaned up.
+func requireTime(t *testing.T, env liveEnv, budget func(plants int) time.Duration) {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if err := checkTime(deadline, ok, time.Now(), budget(len(env.plants)), len(env.plants)); err != nil {
+		t.Fatalf("no command was sent: %v", err)
+	}
+}
+
+// send runs one command with a bound of its own, so that it cannot use up the
+// time budgeted for the cleanup.
+func send(ctx context.Context, f func(context.Context) (energontrol.Results, error)) command {
+	ctx, cancel := context.WithTimeout(ctx, commandLimit)
+	defer cancel()
+	res, err := f(ctx)
+	return command{attempted: true, results: res, err: err}
 }
 
 // requireRunning fails the test unless every selected plant is running. Every
@@ -217,6 +257,7 @@ func TestLivePlantState(t *testing.T) {
 func TestLiveStopThenStart(t *testing.T) {
 	env := requireLive(t, true)
 	ctx := context.Background()
+	requireTime(t, env, stopBudget)
 	requireRunning(t, env)
 
 	var stop, start command
@@ -233,7 +274,9 @@ func TestLiveStopThenStart(t *testing.T) {
 	})
 
 	stop.attempted = true
-	stop.results, stop.err = env.client.Stop(ctx, env.userID, true, true, env.plants...)
+	stop = send(ctx, func(ctx context.Context) (energontrol.Results, error) {
+		return env.client.Stop(ctx, env.userID, true, true, env.plants...)
+	})
 	if stop.err != nil {
 		t.Fatalf("Stop: %v", stop.err)
 	}
@@ -250,7 +293,9 @@ func TestLiveStopThenStart(t *testing.T) {
 	}
 
 	start.attempted = true
-	start.results, start.err = env.client.Start(ctx, env.userID, env.plants...)
+	start = send(ctx, func(ctx context.Context) (energontrol.Results, error) {
+		return env.client.Start(ctx, env.userID, env.plants...)
+	})
 	if start.err != nil {
 		t.Fatalf("Start: %v", start.err)
 	}
@@ -282,9 +327,11 @@ func (o liveOps) ctrlState(ctx context.Context, plant uint8) energontrol.PlantSt
 }
 
 func (o liveOps) start(ctx context.Context, plant uint8) command {
-	res, err := o.env.client.Start(ctx, o.env.userID, plant)
-	logResults(o.t, "cleanup start", res)
-	return command{attempted: true, results: res, err: err}
+	c := send(ctx, func(ctx context.Context) (energontrol.Results, error) {
+		return o.env.client.Start(ctx, o.env.userID, plant)
+	})
+	logResults(o.t, "cleanup start", c.results)
+	return c
 }
 
 func (o liveOps) heatingState(ctx context.Context, plant uint8) energontrol.RbhState {
@@ -300,9 +347,11 @@ func (o liveOps) heatingState(ctx context.Context, plant uint8) energontrol.RbhS
 }
 
 func (o liveOps) setHeating(ctx context.Context, plant uint8, value energontrol.RbhValue) command {
-	res, err := o.env.client.SetRbh(ctx, o.env.userID, value, plant)
-	logResults(o.t, "cleanup heating", res)
-	return command{attempted: true, results: res, err: err}
+	c := send(ctx, func(ctx context.Context) (energontrol.Results, error) {
+		return o.env.client.SetRbh(ctx, o.env.userID, value, plant)
+	})
+	logResults(o.t, "cleanup heating", c.results)
+	return c
 }
 
 func (liveOps) sleep(ctx context.Context, d time.Duration) error {
@@ -319,7 +368,7 @@ func (liveOps) now() time.Time { return time.Now() }
 func TestLiveRbhCycle(t *testing.T) {
 	env := requireLive(t, true)
 	ctx := context.Background()
-
+	requireTime(t, env, heatingBudget)
 	requireRunning(t, env)
 	before, err := env.client.PlantRbhState(ctx, env.plants...)
 	if err != nil {
@@ -344,7 +393,9 @@ func TestLiveRbhCycle(t *testing.T) {
 		}
 	})
 	on.attempted = true
-	on.results, on.err = env.client.RbhOn(ctx, env.userID, env.plants...)
+	on = send(ctx, func(ctx context.Context) (energontrol.Results, error) {
+		return env.client.RbhOn(ctx, env.userID, env.plants...)
+	})
 	if on.err != nil {
 		t.Fatalf("RbhOn: %v", on.err)
 	}
@@ -368,13 +419,16 @@ func TestLiveRbhCycle(t *testing.T) {
 
 func TestLiveReset(t *testing.T) {
 	env := requireLive(t, true)
+	requireTime(t, env, resetBudget)
 	requireRunning(t, env)
-	res, err := env.client.Reset(context.Background(), env.userID, env.plants...)
-	if err != nil {
-		t.Fatalf("Reset: %v", err)
+	res := send(context.Background(), func(ctx context.Context) (energontrol.Results, error) {
+		return env.client.Reset(ctx, env.userID, env.plants...)
+	})
+	if res.err != nil {
+		t.Fatalf("Reset: %v", res.err)
 	}
-	logResults(t, "reset", res)
-	if err := checkResults(env.plants, res, energontrol.OutcomeCommanded); err != nil {
+	logResults(t, "reset", res.results)
+	if err := checkResults(env.plants, res.results, energontrol.OutcomeCommanded); err != nil {
 		t.Fatalf("not every plant was reset:\n%v", err)
 	}
 }
@@ -406,7 +460,7 @@ func waitCtrlState(t *testing.T, env liveEnv, want energontrol.CtrlValue, plants
 // returns the last error if that does not happen in time.
 func eventually(t *testing.T, check func() error) error {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(showTime)
 	for {
 		err := check()
 		if err == nil {
@@ -416,7 +470,7 @@ func eventually(t *testing.T, check func() error) error {
 			return err
 		}
 		t.Logf("waiting: %v", err)
-		time.Sleep(2 * time.Second)
+		time.Sleep(pollEvery)
 	}
 }
 
