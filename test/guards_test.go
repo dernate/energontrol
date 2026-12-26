@@ -125,68 +125,6 @@ func checkResults(plants []uint8, results energontrol.Results, allowed ...energo
 	return errors.Join(errs...)
 }
 
-// decideRestart decides what the cleanup of the stop test does with one plant
-// that was running before it: whether to start it, and what to tell the
-// operator. stop and start are the results of the test's own commands, nil if a
-// command was never reached; now is the state read just before deciding.
-//
-// A plant is started only if this test provably stopped it and it still reports
-// exactly that stop. Anything else was, or may have been, done by somebody else
-// in the meantime, and a plant left stopped is the safe way to be wrong.
-func decideRestart(plant uint8, stop, start energontrol.Results, now energontrol.PlantState) (bool, error) {
-	if now.Err != nil {
-		return false, fmt.Errorf("PLANT %d MAY BE LEFT STOPPED: its state could not be read, it was not started: %w",
-			plant, now.Err)
-	}
-	stopRes, stopSent := resultFor(stop, plant)
-	startRes, startSent := resultFor(start, plant)
-	stopSent = stopSent && (stopRes.Outcome == energontrol.OutcomeCommanded || stopRes.Outcome == energontrol.OutcomeFailed)
-	stoppedByTest := stopSent && stopRes.InRequestedState()
-	startedByTest := startSent && startRes.InRequestedState()
-
-	left := func(format string, args ...any) error {
-		reason := fmt.Errorf(format, args...)
-		if startSent && !startedByTest {
-			reason = fmt.Errorf("%w; its start: %w", reason, describeResult(startRes))
-		}
-		switch {
-		case now.Ctrl.Stopped():
-			return fmt.Errorf("PLANT %d LEFT STOPPED, it reports %s: %w", plant, now.Ctrl, reason)
-		case now.Ctrl == energontrol.CtrlStart:
-			return fmt.Errorf("PLANT %d MAY STILL STOP, it reports %s: %w", plant, now.Ctrl, reason)
-		default:
-			return fmt.Errorf("PLANT %d MAY BE LEFT STOPPED, it reports %s: %w", plant, now.Ctrl, reason)
-		}
-	}
-	switch {
-	case stopSent && !stoppedByTest:
-		return false, left("the stop was not confirmed: %w", describeResult(stopRes))
-	case now.Ctrl == energontrol.CtrlStart && (!stopSent || startedByTest):
-		return false, nil
-	case !stopSent:
-		return false, left("this test did not stop it and does not start it")
-	case now.Ctrl == energontrol.CtrlStart:
-		return false, left("the stop was confirmed, but the plant never reported it or was started by somebody else")
-	case now.Ctrl != energontrol.CtrlStop90:
-		return false, left("this is not the stop this test commanded, so it was not started")
-	case startedByTest:
-		return false, left("the start was confirmed, but the plant does not report it")
-	case startSent && mustNotRepeat(startRes.Err):
-		return false, left("the start must not simply be repeated")
-	}
-	return true, nil
-}
-
-// mustNotRepeat reports whether sending the same command again could be a
-// second command to a plant that took the first one, or could get the user
-// locked out.
-func mustNotRepeat(err error) bool {
-	return uncertain(err) ||
-		errors.Is(err, energontrol.ErrIncorrectUserID) ||
-		errors.Is(err, energontrol.ErrInsufficientRights) ||
-		errors.Is(err, energontrol.ErrAccessDenied)
-}
-
 // heatingStatusKnown is every status bit that is compatible with a heating that
 // is off and can be switched on: what the plant allows, and whether automatic
 // operation is suppressed.

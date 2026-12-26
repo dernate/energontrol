@@ -65,7 +65,6 @@ func TestParseParkNo(t *testing.T) {
 }
 
 func TestCheckCtrlStates(t *testing.T) {
-	const running = energontrol.CtrlStart
 	ok := energontrol.PlantState{PlantNo: 2, Ctrl: running}
 
 	if err := checkCtrlStates([]uint8{2, 4},
@@ -138,79 +137,6 @@ func TestCheckResults(t *testing.T) {
 	// A plain failure must not cry wolf.
 	if err := check(resFailed, commanded); err != nil && strings.Contains(err.Error(), "uncertain") {
 		t.Errorf("a plain failure is called uncertain: %v", err)
-	}
-}
-
-func TestDecideRestart(t *testing.T) {
-	list := func(r energontrol.PlantResult) energontrol.Results { return energontrol.Results{r} }
-	reads := func(v energontrol.CtrlValue) energontrol.PlantState {
-		return energontrol.PlantState{PlantNo: 4, Ctrl: v}
-	}
-	const running, stopped = energontrol.CtrlStart, energontrol.CtrlStop90
-	badID := energontrol.PlantResult{PlantNo: 4, Outcome: energontrol.OutcomeFailed,
-		Err: energontrol.ErrIncorrectUserID}
-	noRights := energontrol.PlantResult{PlantNo: 4, Outcome: energontrol.OutcomeFailed,
-		Err: energontrol.ErrInsufficientRights}
-	unread := energontrol.PlantState{PlantNo: 4, Err: energontrol.ErrBadQuality}
-
-	for _, tc := range []struct {
-		name        string
-		stop, start energontrol.Results
-		now         energontrol.PlantState
-		restart     bool
-		problem     []string // nil: nothing to report
-	}{
-		{"stopped by the test", list(resCommanded), nil, reads(stopped), true, nil},
-		{"start failed cleanly", list(resCommanded), list(resFailed), reads(stopped), true, nil},
-		{"started again", list(resCommanded), list(resCommanded), reads(running), false, nil},
-		{"somebody else started it", list(resCommanded), list(resAlready), reads(running), false, nil},
-		{"never commanded, running", nil, nil, reads(running), false, nil},
-		{"stop refused, running", list(resRefused), nil, reads(running), false, nil},
-
-		{"stop confirmed, still running", list(resCommanded), nil, reads(running), false,
-			[]string{"PLANT 4 MAY STILL STOP"}},
-		{"start confirmed, still stopped", list(resCommanded), list(resCommanded), reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", "Stop90"}},
-		{"stopped for another reason since", list(resCommanded), nil,
-			reads(energontrol.CtrlStopIceDetection), false, []string{"PLANT 4 LEFT STOPPED", "StopIceDetection"}},
-		{"taken over by Enercon", list(resCommanded), nil,
-			reads(energontrol.CtrlStopEnercon), false, []string{"PLANT 4 LEFT STOPPED", "StopEnercon"}},
-		{"stopped by somebody else first", list(resAlready), nil, reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", "Stop90"}},
-		{"never commanded, stopped", nil, nil, reads(stopped), false, []string{"PLANT 4 LEFT STOPPED"}},
-		{"stop refused, stopped", list(resRefused), nil, reads(energontrol.CtrlStopEnercon), false,
-			[]string{"PLANT 4 LEFT STOPPED"}},
-		{"stop failed, stopped", list(resFailed), nil, reads(stopped), false, []string{"PLANT 4 LEFT STOPPED"}},
-		{"stop failed, running", list(resFailed), nil, reads(running), false,
-			[]string{"PLANT 4 MAY STILL STOP"}},
-		{"stop uncertain, running", list(resUncertain), nil, reads(running), false, []string{uncertainText}},
-		{"stop uncertain, stopped", list(resUncertain), nil, reads(stopped), false, []string{uncertainText}},
-		{"stop left open", list(resLeftOpen), nil, reads(stopped), false, []string{uncertainText}},
-		{"start uncertain", list(resCommanded), list(resUncertain), reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", uncertainText}},
-		{"start left open", list(resCommanded), list(resLeftOpen), reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", uncertainText}},
-		{"start uncertain, running", list(resCommanded), list(resUncertain), reads(running), false,
-			[]string{"PLANT 4 MAY STILL STOP", uncertainText}},
-		{"user id rejected", list(resCommanded), list(badID), reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", "incorrect user id"}},
-		{"rights missing", list(resCommanded), list(noRights), reads(stopped), false,
-			[]string{"PLANT 4 LEFT STOPPED", "insufficient rights"}},
-		{"unreadable", list(resCommanded), nil, unread, false, []string{"PLANT 4 MAY BE LEFT STOPPED", "quality"}},
-		{"communication error", list(resCommanded), nil, reads(energontrol.CtrlCommError), false,
-			[]string{"PLANT 4 MAY BE LEFT STOPPED", "CommunicationError"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			restart, err := decideRestart(4, tc.stop, tc.start, tc.now)
-			if restart != tc.restart {
-				t.Errorf("restart = %t, want %t", restart, tc.restart)
-			}
-			if tc.problem != nil {
-				wantError(t, err, tc.problem...)
-			} else if err != nil {
-				t.Errorf("unexpected problem: %v", err)
-			}
-		})
 	}
 }
 

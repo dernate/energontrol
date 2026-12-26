@@ -19,9 +19,13 @@
 // somebody else's turbines. Then it verifies that every selected plant is
 // running, and fails without sending anything if one is not.
 //
-// Watch the end of the output: a plant a test could not put back the way it was
-// found is reported in capitals, as "PLANT 4 LEFT STOPPED" for example. The
-// cleanup does not run if the test process is killed, by Ctrl-C or by the
+// The stop test reports every plant on a line of its own, whether it passed or
+// not. Look for "LIVE-SUMMARY" in the output, and for "CHECK THIS PLANT" in those
+// lines: such a plant is not known to be the way it was found. "LEFT STOPPED"
+// means that no start of this suite is pending; a plant that "MAY STILL START"
+// can start at any moment.
+//
+// The cleanup does not run if the test process is killed, by Ctrl-C or by the
 // -timeout of go test, so check the plants yourself in that case.
 //
 // The suite lives in a package of its own, which has two consequences worth
@@ -145,7 +149,7 @@ func requireRunning(t *testing.T, env liveEnv) {
 	if err != nil {
 		t.Fatalf("reading the state before the test: %v — no command was sent", err)
 	}
-	if err := checkCtrlStates(env.plants, states, energontrol.CtrlStart); err != nil {
+	if err := checkCtrlStates(env.plants, states, running); err != nil {
 		t.Fatalf("these tests only command plants that are running — no command was sent:\n%v", err)
 	}
 }
@@ -215,81 +219,84 @@ func TestLiveStopThenStart(t *testing.T) {
 	ctx := context.Background()
 	requireRunning(t, env)
 
-	var stopped, started energontrol.Results
+	var stop, start command
 	t.Cleanup(func() {
-		// Every plant was found running. Start those this test stopped and did
-		// not start again, and report every plant that cannot be accounted for.
+		// Every plant was found running. Start those this test stopped and never
+		// tried to start again, and report every plant that is not running.
 		for _, p := range env.plants {
-			restart(t, env, p, stopped, started)
+			note, err := cleanUpStop(context.Background(), liveOps{t, env}, p, stop, start)
+			if err != nil {
+				t.Error(err)
+			}
+			t.Log(summaryLine("stop", p, note, err))
 		}
 	})
 
-	stopped, err := env.client.Stop(ctx, env.userID, true, true, env.plants...)
-	if err != nil {
-		t.Fatalf("Stop: %v", err)
+	stop.attempted = true
+	stop.results, stop.err = env.client.Stop(ctx, env.userID, true, true, env.plants...)
+	if stop.err != nil {
+		t.Fatalf("Stop: %v", stop.err)
 	}
-	logResults(t, "stop", stopped)
+	logResults(t, "stop", stop.results)
 	// Every plant was running a moment ago, so one that is already stopped was
 	// stopped by somebody else and is not this test's to start again.
-	if err := checkResults(env.plants, stopped, energontrol.OutcomeCommanded); err != nil {
+	if err := checkResults(env.plants, stop.results, energontrol.OutcomeCommanded); err != nil {
 		t.Fatalf("not every plant was stopped by this test:\n%v", err)
 	}
 	// Nothing is started unless every plant reports exactly the stop commanded
 	// here: any other state is somebody else's, or not known.
-	if err := waitCtrlState(t, env, energontrol.CtrlStop90, env.plants...); err != nil {
+	if err := waitCtrlState(t, env, stop90, env.plants...); err != nil {
 		t.Fatalf("not every plant reports the stop:\n%v", err)
 	}
 
-	started, err = env.client.Start(ctx, env.userID, env.plants...)
-	if err != nil {
-		t.Fatalf("Start: %v", err)
+	start.attempted = true
+	start.results, start.err = env.client.Start(ctx, env.userID, env.plants...)
+	if start.err != nil {
+		t.Fatalf("Start: %v", start.err)
 	}
-	logResults(t, "start", started)
-	if err := checkResults(env.plants, started, energontrol.OutcomeCommanded); err != nil {
+	logResults(t, "start", start.results)
+	if err := checkResults(env.plants, start.results, energontrol.OutcomeCommanded); err != nil {
 		t.Fatalf("not every plant was started by this test:\n%v", err)
 	}
-	if err := waitCtrlState(t, env, energontrol.CtrlStart, env.plants...); err != nil {
+	if err := waitCtrlState(t, env, running, env.plants...); err != nil {
 		t.Fatalf("not every plant reports the start:\n%v", err)
 	}
 }
 
-// restart puts one plant that TestLiveStopThenStart found running back into
-// operation if that test stopped it. Whatever it cannot restore fails the test
-// with a message naming the plant and the state it is left in.
-func restart(t *testing.T, env liveEnv, plant uint8, stopped, started energontrol.Results) {
-	t.Helper()
-	now := energontrol.PlantState{PlantNo: plant}
-	now.Err = eventually(t, func() error {
-		states, err := env.client.PlantCtrlState(context.Background(), plant)
-		if err != nil {
-			return err
-		}
-		s, ok := states.Get(plant)
-		if !ok {
-			return energontrol.ErrItemMissing
-		}
-		now.Ctrl = s.Ctrl
-		return s.Err
-	})
-	start, err := decideRestart(plant, stopped, started, now)
+// liveOps is turbineOps against the real park.
+type liveOps struct {
+	t   *testing.T
+	env liveEnv
+}
+
+func (o liveOps) ctrlState(ctx context.Context, plant uint8) energontrol.PlantState {
+	states, err := o.env.client.PlantCtrlState(ctx, plant)
 	if err != nil {
-		t.Error(err)
+		return energontrol.PlantState{PlantNo: plant, Err: err}
 	}
-	if !start {
-		return
+	s, ok := states.Get(plant)
+	if !ok {
+		return energontrol.PlantState{PlantNo: plant, Err: energontrol.ErrItemMissing}
 	}
-	res, err := env.client.Start(context.Background(), env.userID, plant)
-	if err == nil {
-		logResults(t, "cleanup start", res)
-		err = checkResults([]uint8{plant}, res, energontrol.OutcomeCommanded, energontrol.OutcomeAlreadyInState)
-	}
-	if err == nil {
-		err = waitCtrlState(t, env, energontrol.CtrlStart, plant)
-	}
-	if err != nil {
-		t.Errorf("PLANT %d LEFT STOPPED: this test stopped it and could not start it again: %v", plant, err)
+	return s
+}
+
+func (o liveOps) start(ctx context.Context, plant uint8) command {
+	res, err := o.env.client.Start(ctx, o.env.userID, plant)
+	logResults(o.t, "cleanup start", res)
+	return command{attempted: true, results: res, err: err}
+}
+
+func (liveOps) sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
 	}
 }
+
+func (liveOps) now() time.Time { return time.Now() }
 
 func TestLiveRbhCycle(t *testing.T) {
 	env := requireLive(t, true)
