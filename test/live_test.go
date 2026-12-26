@@ -127,6 +127,24 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	return env
 }
 
+// requireRunning fails the test unless every selected plant is running. Every
+// commanding test calls it before its first command.
+//
+// A plant that is stopped may be stopped for ice, for species protection or
+// because somebody is working on it. Stopping it again would lose that reason,
+// and starting, heating or resetting it would be worse.
+func requireRunning(t *testing.T, env liveEnv) energontrol.PlantStates {
+	t.Helper()
+	states, err := env.client.PlantCtrlState(context.Background(), env.plants...)
+	if err != nil {
+		t.Fatalf("reading the state before the test: %v — no command was sent", err)
+	}
+	if err := checkCtrlStates(env.plants, states, energontrol.CtrlStart); err != nil {
+		t.Fatalf("these tests only command plants that are running — no command was sent:\n%v", err)
+	}
+	return states
+}
+
 func TestLiveServerAvailable(t *testing.T) {
 	env := requireLive(t, false)
 	if err := env.client.ServerAvailable(context.Background()); err != nil {
@@ -191,15 +209,7 @@ func TestLiveStopThenStart(t *testing.T) {
 	env := requireLive(t, true)
 	ctx := context.Background()
 
-	before, err := env.client.PlantCtrlState(ctx, env.plants...)
-	if err != nil {
-		t.Fatalf("reading the state before the test: %v", err)
-	}
-	// Only command plants whose state was established: restoring a plant whose
-	// state is unknown would be guessing at what to restore it to.
-	if err := before.Err(); err != nil {
-		t.Fatalf("the state of some plants could not be established: %v", err)
-	}
+	before := requireRunning(t, env)
 	t.Cleanup(func() {
 		// Put every plant back the way it was found.
 		for _, s := range before {
@@ -237,6 +247,7 @@ func TestLiveRbhCycle(t *testing.T) {
 	env := requireLive(t, true)
 	ctx := context.Background()
 
+	requireRunning(t, env)
 	before, err := env.client.PlantRbhState(ctx, env.plants...)
 	if err != nil {
 		t.Fatalf("reading the heating state: %v", err)
@@ -263,6 +274,7 @@ func TestLiveRbhCycle(t *testing.T) {
 
 func TestLiveReset(t *testing.T) {
 	env := requireLive(t, true)
+	requireRunning(t, env)
 	res, err := env.client.Reset(context.Background(), env.userID, env.plants...)
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
