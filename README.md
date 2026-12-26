@@ -509,10 +509,29 @@ environment guard, and verify the park number before sending anything:
 export OPC_URL=http://scada.example:8080/DA
 export USERID=1234
 export PARKNO=5678                    # the park these tests may command
-export ENERGONTROL_TEST_PLANTS=2,4    # the plants these tests may command
+export ENERGONTROL_TEST_PLANTS=4      # the plant this test may command
 export ENERGONTROL_ALLOW_LIVE_CONTROL=yes-i-know
-go test -tags opc_integration -run TestLive -v ./...
+go test -tags opc_integration -run '^TestLiveRbhCycle$' -v -count=1 -timeout 60m ./test
 ```
+
+Command one plant and run one test at a time, with somebody ready to operate that
+plant by hand. `-count=1` is needed because `go test` may otherwise answer a repeated
+run from its cache, without having sent or read anything.
+
+The suite cannot check the following, so make sure of it before every run:
+
+- Nobody else commands the plant, neither another client nor a person.
+- Nobody is in or at the turbine.
+- The plant has no fault and no local stop. A control state of "running" does not
+  prove that.
+- The clocks of this machine and of the server agree. If the server's clock is behind,
+  the test refuses to command the plant; if it is ahead, outdated states pass
+  unnoticed.
+
+Afterwards, look for the `LIVE-SUMMARY` lines in the output, whether the test passed or
+not. `CHECK THIS PLANT` in one of them means that the plant is not known to be the way
+it was found. The header of [`test/live_test.go`](test/live_test.go) explains the rest,
+including what to expect from the individual tests. Read it before the first run.
 
 # Important:
 **Wind turbines are critical infrastructure!** It is important to be particularly careful when interacting with them and only carry out tests in suitable test environments. I assume no liability for any consequences of using this source code, **use at your own risk**!
