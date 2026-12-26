@@ -27,8 +27,8 @@ const (
 	// pollEvery is the pause between two reads of a poll.
 	pollEvery = 2 * time.Second
 	// settleTime is how long a cleanup waits for the SCADA to show a confirmed
-	// command. It exceeds the maximum state age the live client accepts: until
-	// that has passed, a value read may be older than the command.
+	// command. It is well above the age of a state a commanding test accepts:
+	// until that has passed, a value read may be older than the command.
 	settleTime = 90 * time.Second
 )
 

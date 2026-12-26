@@ -26,7 +26,8 @@ func TestCheckTime(t *testing.T) {
 	if err := checkTime(now.Add(need), true, now, need, 2); err != nil {
 		t.Errorf("exactly enough time refused: %v", err)
 	}
-	wantError(t, checkTime(now.Add(need-time.Second), true, now, need, 2), "19m59s", "20m0s", "2 plant(s)", "-timeout ")
+	wantError(t, checkTime(now.Add(need-time.Second), true, now, need, 2), "19m59s", "20m0s", "2 plant(s)",
+		"one plant and one test per run", "-timeout 21m", "-timeout 52m for the whole suite")
 	wantError(t, checkTime(now.Add(-time.Second), true, now, need, 2), "-timeout ")
 }
 
@@ -46,8 +47,22 @@ func TestBudgets(t *testing.T) {
 			t.Errorf("%d plants: the cleanup of the last one is not budgeted for", n)
 		}
 	}
-	// The value in the header of live_test.go, for the two plants shown there.
-	if got := runTimeout(2); got > 60*time.Minute {
-		t.Errorf("two plants need %s, more than the documented 60m", got)
+	// The header of live_test.go documents 60m for one plant and one test.
+	for name, budget := range map[string]time.Duration{
+		"stop": stopBudget(1), "heating": heatingBudget(1), "reset": resetBudget(1)} {
+		if got := testTimeout(budget); got > 60*time.Minute || got < budget+3*requestTime {
+			t.Errorf("%s: one plant needs -timeout %s for %s", name, got, budget)
+		}
+	}
+}
+
+// Every read of a commanding test may decide about a command, so none of them
+// may be answered with a value from before the last few seconds.
+func TestStateAge(t *testing.T) {
+	if got := stateAge(true); got > 10*time.Second || got <= 0 {
+		t.Errorf("a commanding test accepts states %s old", got)
+	}
+	if stateAge(true) >= settleTime {
+		t.Error("a cleanup gives up before a value read can be newer than the command")
 	}
 }

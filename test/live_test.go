@@ -108,7 +108,9 @@ func requireLive(t *testing.T, commanding bool) liveEnv {
 	env := liveEnv{
 		client: energontrol.New(opcxmlda.New(server),
 			energontrol.WithLogger(testLogger(t)),
-			energontrol.WithMaxStateAge(60*time.Second)),
+			energontrol.WithSessionPolling(sessionInterval, sessionPoll),
+			energontrol.WithSessionLifetime(sessionLifetime),
+			energontrol.WithMaxStateAge(stateAge(commanding))),
 		server: server,
 	}
 	if commanding {
