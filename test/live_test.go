@@ -5,6 +5,16 @@
 // plain `go test ./...` — a CI job, or the "run all tests" button of an IDE, was
 // enough to start, stop and reset turbines with hard-coded plant numbers.
 //
+// Before a run, make sure of all of this. The suite cannot check any of it:
+//
+//   - Nobody else commands the plant during the run, neither another client nor
+//     a person. The suite cannot tell somebody else's stop from its own, and
+//     would start the plant again.
+//   - Nobody is in or at the turbine.
+//   - The plant has no fault and no local stop. That the control state reads
+//     "running", which is all the suite looks at, does not prove it.
+//   - The clocks of this machine and of the server agree; see below.
+//
 // Command one plant and run one test at a time, with somebody ready to operate
 // that plant by hand:
 //
@@ -32,15 +42,20 @@
 // it therefore sends nothing and prints the value your selection needs. 60m is
 // enough for one plant and one test.
 //
-// The clocks of this machine and of the server have to agree. A commanding test
-// treats a state that is more than 10 seconds old as unreadable, and sends
-// nothing on the strength of it.
+// A commanding test treats a state that is more than 10 seconds old as
+// unreadable, and sends nothing on the strength of it. It can only tell the age
+// by comparing the server's clock with the one of this machine. If the server's
+// clock is behind, states look too old and the test refuses to command the
+// plant. If it is ahead, older states get through unnoticed: five minutes ahead
+// means that a state may be five minutes old. Compare the two clocks before
+// every commanding run.
 //
 // Every test verifies the park number before it sends anything, so a set of
 // credentials pointed at the wrong park stops the run instead of commanding
 // somebody else's turbines. Then it verifies that every selected plant is
 // running, and fails without sending anything if one is not. Once a commanding
-// test has failed, the same run commands nothing more.
+// test has failed, the same run commands nothing more, except for that test's own
+// cleanup.
 //
 // Every commanding test that got as far as sending something ends with one line
 // per plant that contains "LIVE-SUMMARY". Look for these lines, whether the

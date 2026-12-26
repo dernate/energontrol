@@ -107,9 +107,12 @@ func testTimeout(budget time.Duration) time.Duration {
 // somebody working on it. The library's own reads within a command are held to
 // the same limit. A test that only reads and prints is more lenient.
 //
-// The age is the difference between the server's clock and this one, so the two
-// have to agree. If they do not, a commanding test finds its plants unreadable
-// before it has sent anything.
+// The age is the difference between the server's clock and this one, so it is
+// only right if the two agree. If the server's clock is behind, states look too
+// old, and a commanding test finds its plants unreadable before it has sent
+// anything. If it is ahead, states look newer than they are: with a server five
+// minutes ahead, a state that is five minutes old passes. Nothing here notices
+// that, so somebody has to compare the clocks before a commanding run.
 func stateAge(commanding bool) time.Duration {
 	if commanding {
 		return 10 * time.Second
