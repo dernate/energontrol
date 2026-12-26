@@ -1,0 +1,22 @@
+# Weekly, one pull request per ecosystem: updates that arrive together are
+# reviewed together, and a small limit keeps them from piling up.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      go-modules:
+        patterns: ["*"]
+
+  # The actions are pinned to commits, which nobody would update by hand.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
