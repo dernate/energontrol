@@ -66,7 +66,7 @@ func stopBudget(plants int) time.Duration {
 func heatingBudget(plants int) time.Duration {
 	body := 2*requestTime + commandTime + pollTime(showTime)
 	restore := restoreTime + restoreEvery + requestTime + commandTime
-	cleanup := pollTime(settleTime) + restore + pollTime(settleTime)
+	cleanup := pollTime(settleTime) + restore + pollTime(settleTime) + 2*requestTime
 	return body + time.Duration(plants)*cleanup + timeMargin
 }
 

@@ -387,9 +387,10 @@ func TestLiveRbhCycle(t *testing.T) {
 	}
 
 	var on command
+	sawOn := make(map[uint8]bool, len(env.plants))
 	t.Cleanup(func() {
 		for _, p := range env.plants {
-			note, err := cleanUpHeating(context.Background(), liveOps{t, env}, p, on, found[p])
+			note, err := cleanUpHeating(context.Background(), liveOps{t, env}, p, on, sawOn[p], found[p])
 			if err != nil {
 				t.Error(err)
 			}
@@ -413,7 +414,9 @@ func TestLiveRbhCycle(t *testing.T) {
 			return err
 		}
 		return checkHeating(env.plants, states, func(plant uint8, status uint64) error {
-			return found[plant].switchedOn(status)
+			err := found[plant].switchedOn(status)
+			sawOn[plant] = sawOn[plant] || err == nil
+			return err
 		})
 	})
 	if err != nil {

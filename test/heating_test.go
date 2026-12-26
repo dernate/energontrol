@@ -14,6 +14,7 @@ import (
 
 // heatingOps is everything the heating cleanup may do to one plant.
 type heatingOps interface {
+	ctrlState(ctx context.Context, plant uint8) energontrol.PlantState
 	heatingState(ctx context.Context, plant uint8) energontrol.RbhState
 	setHeating(ctx context.Context, plant uint8, value energontrol.RbhValue) command
 	sleep(ctx context.Context, d time.Duration) error
@@ -142,59 +143,131 @@ func checkHeatingBaseline(plants []uint8, states energontrol.RbhStates) (map[uin
 	return found, nil
 }
 
-// cleanUpHeating restores the heating of one plant if the test switched it on.
-// It returns what to tell the operator: a note if the heating is as it was
-// found, an error if that is not established.
+// mayRestoreHeating reports whether the restore may be written, given the last
+// heating state that could be read, or nil if none could.
 //
-// Unlike a start, the restore is sent even if the plant does not show the
-// heating as switched on: the command was confirmed, and a heating left on, or
-// with its automatic system suppressed, is what has to be avoided.
-func cleanUpHeating(ctx context.Context, ops heatingOps, plant uint8, on command, found heatingBaseline) (string, error) {
-	// watch waits until the status word passes check, and describes the last one.
-	watch := func(check func(uint64) error) error {
-		var last error
-		reads, elapsed, ok := poll(ctx, ops, settleTime, func() bool {
-			s := ops.heatingState(ctx, plant)
-			if last = s.Err; last == nil {
-				last = check(s.Status)
-			}
-			return last == nil
-		})
-		if ok {
-			return nil
+// The heating has to show this test's own setting. Whatever else it shows was
+// set by somebody else, and writing the setting found before the test would
+// undo that: it could hand a heating back to the automatic system right after an
+// operator has suppressed it. A fault or an additional source of heat does not
+// matter, the setting is still this test's. If nothing can be read the restore
+// is sent, because the command was confirmed and a heating left on is worse.
+func mayRestoreHeating(last *energontrol.RbhState) bool {
+	return last == nil || last.Status&heatingCommand == heatingCommand
+}
+
+// cleanUpHeating restores the heating of one plant if the test switched it on,
+// and then reads the plant once more, whatever happened before. It returns what
+// to tell the operator: a note if the heating is as it was found and the plant is
+// running, an error if either is not established. sawOn says whether the body
+// of the test saw the heating switched on.
+func cleanUpHeating(ctx context.Context, ops heatingOps, plant uint8, on command, sawOn bool,
+	found heatingBaseline) (string, error) {
+
+	note, err := restoreHeating(ctx, ops, plant, on, sawOn, found)
+
+	switch now := ops.heatingState(ctx, plant); {
+	case err != nil && now.Err != nil:
+		err = fmt.Errorf("%w; now its heating cannot be read: %w", err, now.Err)
+	case err != nil:
+		err = fmt.Errorf("%w; now it reports %s", err, describeHeating(now.Status))
+	case now.Err != nil:
+		err = fmt.Errorf("HEATING OF PLANT %d UNKNOWN: %s, but the final state could not be read: %w", plant, note, now.Err)
+	default:
+		if changed := found.restored(now.Status); changed != nil {
+			err = fmt.Errorf("HEATING OF PLANT %d NOT AS IT WAS FOUND: %s, but %w", plant, note, changed)
 		}
-		return fmt.Errorf("%w; that is the last of %d read(s) over %s", last, reads, elapsed.Round(time.Second))
 	}
+	if stopped := stillRunning(plant, ops.ctrlState(ctx, plant)); stopped != nil {
+		err = errors.Join(err, stopped)
+	}
+	if err != nil {
+		return "", err
+	}
+	return note + "; reports the heating as it was found, and running", nil
+}
+
+// restoreHeating is the part of cleanUpHeating that may write.
+func restoreHeating(ctx context.Context, ops heatingOps, plant uint8, on command, sawOn bool,
+	found heatingBaseline) (string, error) {
 
 	onFate, onErr := on.fate(plant)
 	switch onFate {
-	case fateNotSent, fateNotNeeded, fateRefused, fateNotReserved:
+	case fateNotSent, fateRefused, fateNotReserved:
 		return "this test did not change the heating", nil
+	case fateNotNeeded:
+		return "", fmt.Errorf("HEATING OF PLANT %d SWITCHED ON BY SOMEBODY ELSE:"+
+			" it was off before this test and on when it was to be switched on, so nothing was sent", plant)
 	case fateUnconfirmed:
 		return "", fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON:"+
 			" switching it on was not confirmed, so nothing more was sent: %w", plant, onErr)
 	case fateConfirmed:
 	}
 
+	// last is the last state that could be read.
+	var last *energontrol.RbhState
+	read := func() error {
+		s := ops.heatingState(ctx, plant)
+		if s.Err != nil {
+			return s.Err
+		}
+		last = &s
+		return nil
+	}
+	// watch waits until the status word passes check, or until stop says that
+	// waiting is pointless. It describes the last read if check did not pass.
+	watch := func(check func(uint64) error, stop func() bool) error {
+		var problem error
+		reads, elapsed, _ := poll(ctx, ops, settleTime, func() bool {
+			if problem = read(); problem != nil {
+				return false
+			}
+			problem = check(last.Status)
+			return problem == nil || stop()
+		})
+		if problem == nil {
+			return nil
+		}
+		return fmt.Errorf("%w; that is the last of %d read(s) over %s", problem, reads, elapsed.Round(time.Second))
+	}
+
 	// Until the plant shows the command, the library would find the old setting
 	// "already in state" and write nothing, and the heating would come on later.
-	shown := watch(found.switchedOn)
-	if shown != nil {
-		shown = fmt.Errorf("plant %d: before the restore: %w", plant, shown)
+	// If the test has seen it, though, a setting that is gone was changed.
+	shown := watch(found.switchedOn, func() bool { return sawOn && !mayRestoreHeating(last) })
+	sawOn = sawOn || shown == nil
+
+	left := func() error {
+		if sawOn {
+			return fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT SHOWS A SETTING THIS TEST DID NOT MAKE:"+
+				" the test saw the heating switched on, then it reported %s, so somebody else changed it and"+
+				" nothing was sent to undo that; it was set to %s before this test",
+				plant, describeHeating(last.Status), found.restore)
+		}
+		return fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON:"+
+			" switching it on was confirmed, but neither the test nor the cleanup saw the heating switched on,"+
+			" and it may show somebody else's setting, so nothing was sent; it was set to %s before this test: %w",
+			plant, found.restore, shown)
 	}
 
 	begin := ops.now()
 	for attempt := 1; ; attempt++ {
+		if !mayRestoreHeating(last) {
+			return "", left()
+		}
 		c := ops.setHeating(ctx, plant, found.restore)
 		f, err := c.fate(plant)
 		if f == fateConfirmed {
 			break
 		}
 		notRestored := func(why string) (string, error) {
-			return "", errors.Join(shown, fmt.Errorf(
-				"HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON: it was set to %s before this test; %s"+
-					" (attempt %d, %s after the first): %w",
-				plant, found.restore, why, attempt, ops.now().Sub(begin).Round(time.Second), err))
+			err := fmt.Errorf("HEATING OF PLANT %d NOT RESTORED, IT MAY BE ON OR COME ON: it was set to %s before"+
+				" this test; %s (attempt %d, %s after the first): %w",
+				plant, found.restore, why, attempt, ops.now().Sub(begin).Round(time.Second), err)
+			if shown != nil {
+				err = fmt.Errorf("%w; before the restore: %w", err, shown)
+			}
+			return "", err
 		}
 		switch {
 		case f == fateNotNeeded:
@@ -206,19 +279,17 @@ func cleanUpHeating(ctx context.Context, ops heatingOps, plant uint8, on command
 		case ops.sleep(ctx, restoreEvery) != nil:
 			return notRestored("the time for the cleanup ran out")
 		}
-		// Whoever held the session may have changed the heating.
-		if s := ops.heatingState(ctx, plant); s.Err == nil && s.Status&heatingCommand != heatingCommand {
-			return notRestored("it no longer reports what this test set (" + describeHeating(s.Status) +
-				"), so somebody else may have changed it")
-		}
+		// Whoever held the session may have changed the heating. A state that
+		// cannot be read leaves last as it was; the library reads it again.
+		_ = read()
 	}
-	if err := watch(found.restored); err != nil {
-		return "", errors.Join(shown, fmt.Errorf(
-			"HEATING OF PLANT %d RESTORED TO %s, BUT NOT REPORTED AS IT WAS FOUND: %w", plant, found.restore, err))
+	if err := watch(found.restored, func() bool { return false }); err != nil {
+		return "", fmt.Errorf("HEATING OF PLANT %d RESTORED TO %s, BUT NOT REPORTED AS IT WAS FOUND: %w",
+			plant, found.restore, err)
 	}
 	if shown != nil {
-		return "", fmt.Errorf("HEATING OF PLANT %d RESTORED TO %s, BUT IT NEVER REPORTED BEING SWITCHED ON: %w",
+		return "", fmt.Errorf("HEATING OF PLANT %d RESTORED TO %s, BUT BEFORE THAT IT WAS NOT AS THIS TEST LEFT IT: %w",
 			plant, found.restore, shown)
 	}
-	return fmt.Sprintf("heating switched on and set back to %s by this test, reports what was found", found.restore), nil
+	return fmt.Sprintf("heating switched on and set back to %s by this test", found.restore), nil
 }

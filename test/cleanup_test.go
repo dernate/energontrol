@@ -155,6 +155,20 @@ func watch(ctx context.Context, ops turbineOps, plant uint8, until func(energont
 
 func isRunning(v energontrol.CtrlValue) bool { return v == energontrol.CtrlStart }
 
+// stillRunning returns an error unless a plant that was running before a test,
+// and that the test did not stop, is running after it.
+func stillRunning(plant uint8, now energontrol.PlantState) error {
+	switch {
+	case now.Err != nil:
+		return fmt.Errorf("PLANT %d STATE UNKNOWN: it was running before this test, and cannot be read now: %w",
+			plant, now.Err)
+	case now.Ctrl != energontrol.CtrlStart:
+		return fmt.Errorf("PLANT %d IS NOT RUNNING ANY MORE: it was running before this test, and reports %s now;"+
+			" this test sent neither a stop nor a start", plant, now.Ctrl)
+	}
+	return nil
+}
+
 // mayStart reports whether the cleanup of the stop test may start a plant.
 //
 // This is the only case: the test's own stop is confirmed, the plant reports
