@@ -5,6 +5,11 @@ on:
     # dev1 is the integration branch: changes are collected there before main.
     branches: [main, dev1]
   pull_request:
+  # Advisories are published independently of this repository: without a
+  # schedule a new one would go unnoticed until the next push. GitHub runs the
+  # schedule on the default branch only.
+  schedule:
+    - cron: '23 5 * * 1'
 
 permissions:
   contents: read
@@ -40,8 +45,9 @@ jobs:
       # "1.26.x" with check-latest does that without anyone editing a file when
       # a patch lands.
       #
-      # The cost is that the minor is named here as well as in go.mod. It has to
-      # move in both places on a minor bump.
+      # The cost is that the minor is named in this file as well as in go.mod. It
+      # has to move in go.mod and in every job here that names it on a minor
+      # bump.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
@@ -214,3 +220,28 @@ jobs:
 
       - name: go test
         run: go test -count=1 ./...
+
+  # Known vulnerabilities in the standard library and the modules, limited to
+  # the ones the code can actually reach. It only analyses; nothing is run.
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The newest patch, as in check: an advisory fixed in a patch release is
+      # not one a build of this module still has.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: govulncheck (live tests)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags opc_integration -test ./...
